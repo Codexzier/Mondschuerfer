@@ -1006,21 +1006,31 @@ void World::UpdateShipPhysics(Ship& s, float dt, const ShipInput& in) {
     const float accel = s.maxSpeed * 1.9f;
     if (in.thrust > 0.0f) s.vel = Vector3Add(s.vel, Vector3Scale(fwd, accel * in.thrust * dt));
     else if (in.thrust < 0.0f) s.vel = Vector3Add(s.vel, Vector3Scale(fwd, accel * 0.7f * in.thrust * dt));
+    // side steht senkrecht zur Nase (fwd um 90 Grad gedreht) und zeigt nach
+    // links. Seitlich fliegen: strafe +1 = rechts, also gegen side, mit
+    // cfg::SHIP_STRAFE_FACTOR der Kraft des Hauptschubs.
+    Vector3 side{fwd.z, 0.0f, -fwd.x};
+    if (in.strafe != 0.0f) s.vel = Vector3Add(s.vel, Vector3Scale(side, -accel * cfg::SHIP_STRAFE_FACTOR * in.strafe * dt));
 
     // Luftwiderstand gibt es auf dem Mond nicht, als Spielregel aber schon:
     // Jeder Schritt multipliziert das Tempo mit (1 - drag * dt). Ohne Schub
     // (drag 1,4) ist nach 1 s noch etwa ein Viertel übrig, nach 2 s steht
-    // das Schiff fast; mit Schub bremst es nur schwach (0,35).
-    float drag = (in.thrust == 0.0f) ? 1.4f : 0.35f;
+    // das Schiff fast; mit Schub (auch seitlich) bremst es nur schwach (0,35).
+    float drag = (in.thrust == 0.0f && in.strafe == 0.0f) ? 1.4f : 0.35f;
     s.vel = Vector3Scale(s.vel, 1.0f - std::min(1.0f, drag * dt));
-    // Seitliches Driften dämpfen: side steht senkrecht zur Nase (fwd um 90
-    // Grad gedreht). Das Skalarprodukt vel·side ist der seitliche Anteil der
-    // Geschwindigkeit; davon wird in jedem Schritt der Anteil 2,6 * dt
-    // abgezogen (nach gut 0,25 s ist die Hälfte weg). So "greift" das Schiff
-    // in Kurven ähnlich wie ein Auto und rutscht nur kurz.
-    Vector3 side{fwd.z, 0.0f, -fwd.x};
+    // Seitliches Driften dämpfen: Das Skalarprodukt vel·side ist der
+    // seitliche Anteil der Geschwindigkeit; davon wird in jedem Schritt der
+    // Anteil 2,6 * dt abgezogen (nach gut 0,25 s ist die Hälfte weg). So
+    // "greift" das Schiff in Kurven ähnlich wie ein Auto und rutscht nur kurz.
+    // Beim seitlichen Fliegen wird nicht gedämpft, nur auf
+    // SHIP_STRAFE_FACTOR * Höchsttempo begrenzt.
     float lat = Vector3DotProduct(s.vel, side);
-    s.vel = Vector3Subtract(s.vel, Vector3Scale(side, lat * std::min(1.0f, 2.6f * dt)));
+    if (in.strafe == 0.0f) {
+        s.vel = Vector3Subtract(s.vel, Vector3Scale(side, lat * std::min(1.0f, 2.6f * dt)));
+    } else {
+        const float latMax = s.maxSpeed * cfg::SHIP_STRAFE_FACTOR;
+        if (fabsf(lat) > latMax) s.vel = Vector3Subtract(s.vel, Vector3Scale(side, lat - copysignf(latMax, lat)));
+    }
     s.vel.y = 0.0f;
 
     // Tempo begrenzen: vorwärts maxSpeed, rückwärts nur die Hälfte

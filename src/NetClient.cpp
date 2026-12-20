@@ -245,6 +245,7 @@ ShipInput PhysicsInput(const net::InputRecord& r) {
     ShipInput in;
     in.thrust = r.thrust;
     in.turn = r.turn;
+    in.strafe = r.foot ? 0.0f : r.strafe;   // zu Fuß gehört strafe der Figur
     in.fire = r.fire;
     return in;
 }
@@ -1728,6 +1729,7 @@ void NetClient::Impl::StepOwnShip(const ShipInput& held) {
     } else {
         rec.thrust = std::clamp(finite(held.thrust), -1.0f, 1.0f);
         rec.turn = std::clamp(finite(held.turn), -1.0f, 1.0f);
+        rec.strafe = std::clamp(finite(held.strafe), -1.0f, 1.0f);
         rec.fire = held.fire;
     }
     footJump = false;

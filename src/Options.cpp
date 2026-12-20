@@ -85,7 +85,8 @@ struct ControlRow {
 };
 
 const ControlRow kControls[] = {
-    {"Drehen / Flugrichtung", "A / D, Pfeiltasten", "Linker Stick", "Linker Stick"},
+    {"Drehen / Flugrichtung", "Y / X, Pfeiltasten", "Linker Stick", "Linker Stick"},
+    {"Seitlich fliegen", "A / D", "LB / RB", "L1 / R1"},
     {"Schub / Bremsen", "W / S", "RT / LT", "R2 / L2"},
     {"Hinfliegen", "Linksklick auf den Boden", "-", "-"},
     {"Dem Mauszeiger folgen", "Linke Maustaste halten", "-", "-"},

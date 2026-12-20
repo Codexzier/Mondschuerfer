@@ -552,6 +552,7 @@ std::vector<uint8_t> Encode(const InputMsg& m) {
         } else {
             w.I8(ClampRound<int8_t>(in.thrust * 100.0f, -100.0f, 100.0f));
             w.I8(ClampRound<int8_t>(in.turn * 100.0f, -100.0f, 100.0f));
+            w.I8(ClampRound<int8_t>(in.strafe * 100.0f, -100.0f, 100.0f));
         }
         w.U8(in.scanPresses);
         w.U8(in.interactPresses);
@@ -581,6 +582,7 @@ bool Decode(Reader& r, InputMsg& m) {
         } else {
             in.thrust = std::clamp(static_cast<float>(r.I8()) / 100.0f, -1.0f, 1.0f);
             in.turn = std::clamp(static_cast<float>(r.I8()) / 100.0f, -1.0f, 1.0f);
+            in.strafe = std::clamp(static_cast<float>(r.I8()) / 100.0f, -1.0f, 1.0f);
         }
         in.scanPresses = r.U8();
         in.interactPresses = r.U8();

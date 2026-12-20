@@ -119,7 +119,8 @@ den **Optionen**.
 | Taste | Aktion |
 |---|---|
 | W / S oder ↑ / ↓ | Schub vorwärts / bremsen, rückwärts |
-| A / D oder ← / → | Drehen |
+| A / D | Seitlich fliegen (die Nase bleibt in ihrer Richtung) |
+| Y / X oder ← / → | Drehen (links / rechts; auf einer US-Tastatur Z / X) |
 | Leertaste | Schießen (2 Schuss pro Sekunde) |
 | E | Scanner an / aus |
 | F | Abbauen (an Lagerstätte oder Wrack) / Andocken (an Station) / Person bzw. Rettungskapsel einsammeln (Mission) |
@@ -142,7 +143,7 @@ den **Optionen**.
 | Rechte Maustaste | Flugziel löschen |
 | Mausrad | Zoom (bei offener Chat-Eingabe über dem Chatfenster: im Chatverlauf blättern) |
 
-Lenkt man mit W/A/S/D (oder dem Controller), wird ein Mausziel gelöscht. Klicks auf Fenster des
+Lenkt man mit W/A/S/D, Y/X (oder dem Controller), wird ein Mausziel gelöscht. Klicks auf Fenster des
 HUD (Statusfenster, Radar, Hinweise) setzen kein Ziel. Liegt das Ziel in einer Station, kommt
 das Schiff nicht ganz hin; nach 4 Sekunden ohne Fortschritt wird das Ziel aufgegeben.
 
@@ -154,6 +155,7 @@ denselben Stellen für Xbox- und PlayStation-Controller:
 | Flugrichtung (das Schiff dreht sich dorthin, wohin der Stick **im Bild** zeigt) | Linker Stick | Linker Stick |
 | Tempo (halb gedrückt = halbe Höchstgeschwindigkeit) | RT (rechter Trigger) | R2 |
 | Bremsen / rückwärts | LT (linker Trigger) | L2 |
+| Seitlich fliegen (links / rechts) | LB / RB | L1 / R1 |
 | Schießen | A | Kreuz |
 | Scanner an / aus | B | Kreis |
 | Abbauen / Andocken / Abdocken | Y | Dreieck |
@@ -163,7 +165,7 @@ denselben Stellen für Xbox- und PlayStation-Controller:
 Alternativ gibt es in den **Optionen → Steuerung** die **Tank-Steuerung**: Dann fliegt das Schiff
 mit dem linken Stick nach vorn geneigt vorwärts in Richtung seiner Nase (halb geneigt = halbes
 Höchsttempo), nach hinten geneigt rückwärts, und links / rechts dreht es sich. RT / LT
-gelten dabei weiter (und gehen dem Stick vor).
+gelten dabei weiter (und gehen dem Stick vor), ebenso LB / RB zum seitlichen Fliegen.
 
 **In allen Menüs** (Hauptmenü, Pause, Optionen, Stationsfenster, Mehrspieler-Menüs, Zuschauen)
 bewegt der linke Stick den Mauszeiger (zusätzlich als oranger Ring gezeichnet), **A** (Kreuz)

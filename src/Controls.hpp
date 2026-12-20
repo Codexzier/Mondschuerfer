@@ -165,6 +165,6 @@ struct HelpRow {
 // foot = true: Belegung zu Fuß (TrooperControls) statt im Schiff.
 std::vector<HelpRow> HelpRows(bool foot = false);           // für das aktive Gerät
 std::vector<HelpRow> HelpRows(Device d, bool foot = false); // für ein bestimmtes Gerät
-size_t MaxHelpRows();                      // längste aller Listen (Tastatur/Maus im Schiff: 9)
+size_t MaxHelpRows();                      // längste aller Listen (Tastatur/Maus im Schiff: 10)
 
 } // namespace controls

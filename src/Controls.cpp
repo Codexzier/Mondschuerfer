@@ -121,18 +121,25 @@ FlightInput PilotControls::Read(const Ship& ship, const Camera3D& cam, float dt)
     //   IsKeyDown    true, solange die Taste gehalten wird  -> Schub, Drehen, Feuer
     //   IsKeyPressed true nur in dem einen Frame, in dem sie heruntergeht
     //                -> Scanner und Interagieren sollen pro Druck genau einmal passieren.
+    // A/D fliegen seitlich, gedreht wird mit Y/X oder ←/→. raylib meldet die
+    // Lage der Taste wie auf einer US-Tastatur: KEY_Z ist die Taste links
+    // neben X, auf einer deutschen Tastatur also Y.
     const bool kUp = IsKeyDown(KEY_W) || IsKeyDown(KEY_UP);
     const bool kDown = IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN);
-    const bool kLeft = IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT);
-    const bool kRight = IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT);
+    const bool kLeft = IsKeyDown(KEY_Z) || IsKeyDown(KEY_LEFT);
+    const bool kRight = IsKeyDown(KEY_X) || IsKeyDown(KEY_RIGHT);
+    const bool kSideL = IsKeyDown(KEY_A);
+    const bool kSideR = IsKeyDown(KEY_D);
     if (kUp) in.thrust += 1.0f;
     if (kDown) in.thrust -= 1.0f;
     if (kLeft) in.turn += 1.0f;
     if (kRight) in.turn -= 1.0f;
+    if (kSideL) in.strafe -= 1.0f;
+    if (kSideR) in.strafe += 1.0f;
     in.fire = IsKeyDown(KEY_SPACE);
     out.scan = IsKeyPressed(KEY_E);
     out.interact = IsKeyPressed(KEY_F);
-    const bool keySteer = kUp || kDown || kLeft || kRight;
+    const bool keySteer = kUp || kDown || kLeft || kRight || kSideL || kSideR;
 
     // --- 2. Controller ------------------------------------------------------------
     // Wird ein anderer Controller benutzt als bisher, beginnen die
@@ -145,7 +152,7 @@ FlightInput PilotControls::Read(const Ship& ship, const Camera3D& cam, float dt)
     }
     Vector2 rawStick{0.0f, 0.0f}, stick{0.0f, 0.0f};   // linker Stick ohne / mit Totzone
     float rt = 0.0f, lt = 0.0f, zoomStick = 0.0f;
-    bool aDown = false, bPressed = false, yPressed = false;
+    bool aDown = false, bPressed = false, yPressed = false, lbDown = false, rbDown = false;
     if (testPad_) {
         rawStick = stick = StickFromImageAngle(testAngle_);
         rt = testTrigger_;
@@ -159,6 +166,8 @@ FlightInput PilotControls::Read(const Ship& ship, const Camera3D& cam, float dt)
         aDown = IsGamepadButtonDown(pad, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
         bPressed = IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
         yPressed = IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_UP);
+        lbDown = IsGamepadButtonDown(pad, GAMEPAD_BUTTON_LEFT_TRIGGER_1);
+        rbDown = IsGamepadButtonDown(pad, GAMEPAD_BUTTON_RIGHT_TRIGGER_1);
     }
     bool padSteer = false;
     if (g_clientConfig.tankSteering) {
@@ -204,6 +213,12 @@ FlightInput PilotControls::Read(const Ship& ship, const Camera3D& cam, float dt)
         const Vector3 fwd = ForwardFromYaw(ship.yaw);
         const float vFwd = ship.vel.x * fwd.x + ship.vel.z * fwd.z;
         in.thrust = rt >= 0.98f ? 1.0f : ThrustForSpeed(rt * ship.maxSpeed, vFwd, ship.maxSpeed);
+        padSteer = true;
+    }
+    // LB/RB (PlayStation L1/R1): seitlich fliegen wie A/D, bei beiden
+    // Steuerungsarten. Der linke Stick lenkt dabei weiter.
+    if (lbDown || rbDown) {
+        in.strafe = (rbDown ? 1.0f : 0.0f) - (lbDown ? 1.0f : 0.0f);
         padSteer = true;
     }
     // Knopf A schießt, solange er gehalten wird – aber nicht, wenn er schon
@@ -427,16 +442,17 @@ std::vector<HelpRow> HelpRows(Device d, bool foot) {
     const char* stick = g_clientConfig.tankSteering ? "Schub / Drehen" : "Flugrichtung";
     switch (d) {
         case Device::Xbox:
-            return {{"Linker Stick", stick},          {"RT / LT", "Tempo / Bremsen"}, {"A", "Schießen"},
-                    {"B", "Scanner an/aus"},         {"Y", "Abbauen / Andocken"},  {"Rechter Stick", "Zoom"},
-                    {"Menü-Taste", "Pause"}};
+            return {{"Linker Stick", stick},          {"RT / LT", "Tempo / Bremsen"}, {"LB / RB", "Seitlich"},
+                    {"A", "Schießen"},               {"B", "Scanner an/aus"},  {"Y", "Abbauen / Andocken"},
+                    {"Rechter Stick", "Zoom"},       {"Menü-Taste", "Pause"}};
         case Device::PlayStation:
-            return {{"Linker Stick", stick},          {"R2 / L2", "Tempo / Bremsen"}, {"Kreuz", "Schießen"},
-                    {"Kreis", "Scanner an/aus"},      {"Dreieck", "Abbauen / Andocken"}, {"Rechter Stick", "Zoom"},
-                    {"Options", "Pause"}};
+            return {{"Linker Stick", stick},          {"R2 / L2", "Tempo / Bremsen"}, {"L1 / R1", "Seitlich"},
+                    {"Kreuz", "Schießen"},            {"Kreis", "Scanner an/aus"},  {"Dreieck", "Abbauen / Andocken"},
+                    {"Rechter Stick", "Zoom"},        {"Options", "Pause"}};
         case Device::KeyboardMouse:
         default:
-            return {{"W / S", "Schub / Bremsen"},  {"A / D", "Drehen"},  {"Linksklick", "Hinfliegen (halten: folgen)"},
+            return {{"W / S", "Schub / Bremsen"},  {"A / D", "Seitlich"},  {"Y / X", "Drehen"},
+                    {"Linksklick", "Hinfliegen (halten: folgen)"},
                     {"Leertaste", "Schießen"},       {"E", "Scanner an/aus"}, {"F", "Abbauen / Andocken"},
                     {"Mausrad", "Zoom"},             {"ESC", "Pause"},  {"M", "Ton an/aus"}};
     }
