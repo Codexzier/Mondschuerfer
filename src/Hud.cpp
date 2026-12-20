@@ -903,23 +903,24 @@ void DrawHud(const World& w, const Camera3D& cam, bool simulation) {
     StatBar(x, y, bw, "LAGER", TextFormat("%s / %s", Num(p.cargo).c_str(), Num(p.cargoMax).c_str()),
             static_cast<float>(p.cargo) / std::max(1, p.cargoMax), p.cargo >= p.cargoMax ? GOOD : ACCENT);
     y += 50 * s;
-    // Aufrüstungsstufen: vier Spalten (Reihenfolge wie cfg::Upgrade), je fünf
-    // kleine Kästchen; gefüllte Kästchen = gekaufte Stufen.
-    const char* names[4] = {"Antrieb", "Panzer", "Waffen", "Lager"};
-    float cx = x;
-    for (int i = 0; i < 4; ++i) {
-        Text(names[i], cx, y, 16 * s, MUTED);
-        for (int k = 0; k < cfg::UPGRADE_LEVELS; ++k) {
-            Color c = k < me.upgrades[i] ? ACCENT : Color{70, 76, 90, 255};
-            DrawRectangle(static_cast<int>(cx + k * 13 * s), static_cast<int>(y + 20 * s), static_cast<int>(10 * s),
-                          static_cast<int>(6 * s), c);
-        }
-        cx += bw / 4.0f;
+    // Die Aufrüstungen stehen nur noch in der Werft (Skilltree). Hier:
+    // Combo-Kette (Fähigkeit Combo-Multiplikator) mit dem Faktor für den
+    // nächsten Abschuss und der Restzeit der Kette als Balken.
+    if (me.skills[cfg::SK_COMBO] > 0) {
+        // Faktor, den der nächste Abschuss bekäme (wie World::ComboFactor)
+        const bool chain = me.comboN > 0 && me.comboT <= cfg::COMBO_WINDOW;
+        const int lvl = std::min(me.skills[cfg::SK_COMBO], cfg::SKILL_MAX[cfg::SK_COMBO]);
+        const float maxF = cfg::COMBO_MAX_BASE + cfg::COMBO_MAX_STEP * static_cast<float>(lvl - 1);
+        const float f = chain ? std::min(maxF, 1.0f + cfg::COMBO_STEP * static_cast<float>(me.comboN)) : 1.0f;
+        StatBar(x, y, bw, "COMBO", chain ? TextFormat("x%.2f  (%d in Folge)", f, me.comboN) : std::string("bereit"),
+                chain ? 1.0f - me.comboT / cfg::COMBO_WINDOW : 0.0f, Color{255, 200, 90, 255});
+    } else {
+        Text("COMBO", x, y, 16 * s, MUTED);
+        TextRight("in der Werft lernen", x + bw, y, 16 * s, MUTED);
     }
-    // Kanonen (gleichzeitige Schüsse) und verbleibende Leben
+    // Traktorstrahl (Reichweite) und verbleibende Leben
     y += 38 * s;
-    Text(TextFormat("KANONEN  %d", ShipGuns(w.settings.Ship(me.shipType), std::clamp(me.upgrades[cfg::UP_GUNS], 0, cfg::UPGRADE_LEVELS))),
-         x, y, 18 * s, TEXT);
+    if (me.skills[cfg::SK_TRACTOR] > 0) Text(TextFormat("TRAKTOR  %.1f m", w.TractorRange(me)), x, y, 18 * s, TEXT);
     TextRight(TextFormat("LEBEN  %d", me.lives), x + bw, y, 18 * s, me.lives <= 1 ? BAD : TEXT);
 
     Minimap(w);
@@ -964,10 +965,14 @@ void DrawHud(const World& w, const Camera3D& cam, bool simulation) {
         Rectangle hr{W * 0.5f - 300 * s, H - 110 * s, 600 * s, 80 * s};
         const std::string key = controls::KeyHint(controls::Act::Interact);
         if (me.mining) {
-            // Abbau läuft: Fortschrittsbalken über MINING_TIME (5 s)
+            // Abbau läuft: Fortschrittsbalken über die Abbauzeit (5 s, mit
+            // Sammelmodul kürzer); ein Wrack am Traktorstrahl wird mitgezogen
             Panel(hr);
-            float f = me.mineT / cfg::MINING_TIME;
-            TextCentered(TextFormat("ABBAU LÄUFT ...  %.1f / %.0f s", me.mineT, cfg::MINING_TIME), W * 0.5f, hr.y + 12 * s, 22 * s, GOOD);
+            const float total = w.MiningTime(me);
+            float f = me.mineT / total;
+            const bool towing = me.mineKind == 2 && w.TractorRange(me) > 0.0f;
+            TextCentered(TextFormat("%s  %.1f / %.2f s", towing ? "TRAKTORSTRAHL ZIEHT ..." : "ABBAU LÄUFT ...", me.mineT, total), W * 0.5f,
+                         hr.y + 12 * s, 22 * s, GOOD);
             Bar({hr.x + 20 * s, hr.y + 44 * s, hr.width - 40 * s, 16 * s}, f, GOOD);
             TextRight(key + " abbrechen", hr.x + hr.width - 14 * s, hr.y + hr.height + 4 * s, 16 * s, MUTED);
         } else {
@@ -1275,15 +1280,109 @@ static void DrawMissionsTab(const World& w, const PlayerState& me, float x, floa
     }
 }
 
+// Werft, Reiter "Ressourcen" (resources = true: Sammelmodul, Traktorstrahl,
+// Reichweite, Kupplung) bzw. "Geschick" (Combo-Multiplikator): Fähigkeiten
+// des Piloten (World::BuySkill), je eine Zeile mit Stufenkästchen, Wirkung
+// und Kaufknopf [1]-[4]. Solange der Skilltree nicht frei ist, steht hier
+// nur der Knopf zum Freischalten [1].
+static void DrawSkillTab(const World& w, const PlayerState& me, bool resources, float x, float y, float bw, bool interactive,
+                         DockRequest& req) {
+    const float s = Scale();
+    const bool keyboard = controls::ActiveDevice() == controls::Device::KeyboardMouse;
+    Text("Fähigkeiten gehören dir als Pilot und gelten für jedes deiner Schiffe.", x, y, 18 * s, MUTED);
+    y += 34 * s;
+    if (!me.skillTree) {
+        Rectangle row{x, y, bw, 74 * s};
+        DrawRectangleRec(row, Color{36, 42, 54, 220});
+        Text("Skilltree freischalten", row.x + 16 * s, row.y + 10 * s, 26 * s, TEXT);
+        Text("Öffnet die Äste Ressourcen abbauen und Piloten-Geschick.", row.x + 16 * s, row.y + 44 * s, 18 * s, MUTED);
+        const bool afford = me.balance >= cfg::SKILLTREE_COST;
+        const std::string bl = keyboard ? "[1]  " + Num(cfg::SKILLTREE_COST) + " Pkt." : Num(cfg::SKILLTREE_COST) + " Pkt.";
+        Rectangle b{row.x + row.width - 230 * s, row.y + 14 * s, 214 * s, 50 * s};
+        bool hover = false;
+        const bool click = Button(b, bl, 22 * s, false, afford && interactive, &hover);
+        const bool key = IsKeyPressed(KEY_ONE);
+        if (interactive && afford && (click || key)) req.unlockSkills = true;
+        else if (interactive && !afford && (key || (hover && PointerPressed()))) g_audio.Play(Sfx::Denied);
+        return;
+    }
+    static const int resourceSkills[] = {cfg::SK_COLLECT, cfg::SK_TRACTOR, cfg::SK_TRACTOR_RANGE, cfg::SK_COUPLING};
+    static const int pilotSkills[] = {cfg::SK_COMBO};
+    const int* list = resources ? resourceSkills : pilotSkills;
+    const int count = resources ? 4 : 1;
+    for (int i = 0; i < count; ++i) {
+        const int k = list[i];
+        const int lvl = me.skills[k];
+        const int maxLvl = cfg::SKILL_MAX[k];
+        const bool maxed = lvl >= maxLvl;
+        const bool ready = w.SkillReady(me, k);
+        // Wirkung: aktuell -> nächste Stufe (Werte aus Config.hpp, wie in World.cpp)
+        std::string desc;
+        switch (k) {
+            case cfg::SK_COLLECT: {
+                const float now = cfg::MINING_TIME * (1.0f - cfg::SKILL_COLLECT_STEP * static_cast<float>(lvl));
+                const float next = cfg::MINING_TIME * (1.0f - cfg::SKILL_COLLECT_STEP * static_cast<float>(lvl + 1));
+                desc = maxed ? TextFormat("Abbauzeit %.2f s", now) : TextFormat("Abbauzeit %.2f s  ->  %.2f s", now, next);
+                break;
+            }
+            case cfg::SK_TRACTOR:
+                desc = maxed ? TextFormat("Wracks bis %.1f m im Flug mitziehen", w.TractorRange(me))
+                             : TextFormat("Wracks bis %.0f m im Flug mitziehen", cfg::TRACTOR_RANGE);
+                break;
+            case cfg::SK_TRACTOR_RANGE: {
+                const float now = cfg::TRACTOR_RANGE * (1.0f + cfg::TRACTOR_RANGE_STEP * static_cast<float>(lvl));
+                const float next = cfg::TRACTOR_RANGE * (1.0f + cfg::TRACTOR_RANGE_STEP * static_cast<float>(lvl + 1));
+                desc = maxed ? TextFormat("Reichweite %.1f m", now) : TextFormat("Reichweite %.1f m  ->  %.1f m", now, next);
+                break;
+            }
+            case cfg::SK_COUPLING:
+                desc = "Container ankoppeln: schaltet Container-Missionen frei";
+                break;
+            default: {
+                const float next = cfg::COMBO_MAX_BASE + cfg::COMBO_MAX_STEP * static_cast<float>(lvl);
+                const float now = next - cfg::COMBO_MAX_STEP;
+                desc = maxed ? TextFormat("Abschüsse in %.0f s: bis x%.1f", cfg::COMBO_WINDOW, now)
+                       : lvl == 0 ? TextFormat("Abschüsse in %.0f s: Prämie bis x%.1f", cfg::COMBO_WINDOW, next)
+                                  : TextFormat("Abschüsse in %.0f s: bis x%.1f  ->  x%.1f", cfg::COMBO_WINDOW, now, next);
+                break;
+            }
+        }
+        Rectangle row{x, y, bw, 74 * s};
+        DrawRectangleRec(row, Color{36, 42, 54, 220});
+        Text(cfg::SKILL_NAMES[k], row.x + 16 * s, row.y + 10 * s, 26 * s, ready || lvl > 0 ? TEXT : MUTED);
+        // Stufenkästchen; bei zehn Stufen schmaler, damit sie vor die Wirkung passen
+        const float pitch = maxLvl > 5 ? 13.0f : 22.0f;
+        for (int b = 0; b < maxLvl; ++b) {
+            Color c = b < lvl ? ACCENT : Color{70, 76, 90, 255};
+            DrawRectangle(static_cast<int>(row.x + 16 * s + b * pitch * s), static_cast<int>(row.y + 46 * s),
+                          static_cast<int>((pitch - 4.0f) * s), static_cast<int>(10 * s), c);
+        }
+        Text(desc, row.x + 160 * s, row.y + 44 * s, 18 * s, MUTED);
+        const int cost = w.SkillCost(me, k);
+        const bool afford = ready && cost >= 0 && me.balance >= cost;
+        std::string bl;
+        if (maxed) bl = maxLvl == 1 ? "AKTIV" : "MAXIMUM";
+        else if (!ready) bl = std::string("braucht ") + cfg::SKILL_NAMES[cfg::SKILL_NEEDS[k]];
+        else bl = keyboard ? TextFormat("[%d]  %s Pkt.", i + 1, Num(cost).c_str()) : Num(cost) + " Pkt.";
+        Rectangle b{row.x + row.width - 230 * s, row.y + 14 * s, 214 * s, 50 * s};
+        bool hover = false;
+        const bool click = Button(b, bl, ready ? 22 * s : 16 * s, false, afford && interactive, &hover);
+        const bool key = IsKeyPressed(static_cast<KeyboardKey>(KEY_ONE + i));
+        if (interactive && afford && (click || key)) req.buySkill = k;
+        else if (interactive && !afford && !maxed && (key || (hover && PointerPressed()))) g_audio.Play(Sfx::Denied);
+        y += 82 * s;
+    }
+}
+
 // Wird jedes Frame gezeichnet, solange der Spieler angedockt ist. Es liest nur
 // die World und gibt zurück, was der Spieler angeklickt bzw. gedrückt hat
 // (DockRequest). Ob eine Aktion möglich ist (genug Punkte?), prüft es nur für
 // die Anzeige (Knopf grau, Ton "Abgelehnt"); die verbindliche Prüfung macht
 // World::Repair/BuyUpgrade – im Mehrspieler auf dem Server, der dafür den
 // eigenen, echten Kontostand benutzt.
-// Bedienung: Maus auf die Knöpfe oder Tasten R (Reparieren), 1-4 (Aufrüsten,
-// Schiff kaufen, mit Umschalt in Zahlung geben), 1-3 (Schiff wechseln bzw.
-// Mission annehmen), Tab (Karteireiter der Handelsstation), F oder ESC (Abdocken). Controller: Zeiger mit dem linken Stick, A klickt;
+// Bedienung: Maus auf die Knöpfe oder Tasten R (Reparieren), 1-5 (Aufrüsten
+// bzw. Fähigkeit kaufen, Schiff kaufen, mit Umschalt in Zahlung geben), 1-3
+// (Schiff wechseln bzw. Mission annehmen), Tab (Karteireiter), F oder ESC (Abdocken). Controller: Zeiger mit dem linken Stick, A klickt;
 // Y (wie F) oder B (wie ESC) docken ab. Die Tasten R und 1-4 stehen nur bei
 // Tastaturbenutzung auf den Knöpfen.
 // teamButton: an der Handelsstation neben "Abdocken" der Knopf "Als SG-Team
@@ -1494,10 +1593,13 @@ DockRequest DrawDockPanel(const World& w, bool interactive, bool teamButton) {
             if (Button(ub, undockLabel, 22 * s, true, interactive)) req.undock = true;
         }
     } else {
-        // --- Werft: fünf Aufrüstungen, je eine Zeile mit Stufenkästchen,
-        //     Wirkung (aktuell -> nächste Stufe) und Kaufknopf --------------------
-        // Auf dem Trägerschiff (Weltraumkarte) zusätzlich die Reiter Werft | Karte
-        const float panelH = w.orbit ? 658.0f : 600.0f;
+        // --- Werft = Skilltree. Reiter "Schiff": fünf Aufrüstungen des
+        //     geflogenen Schiffs (bleiben beim Schiff), je eine Zeile mit
+        //     Stufenkästchen, Wirkung (aktuell -> nächste Stufe) und Kaufknopf.
+        //     Reiter "Ressourcen" und "Geschick": Fähigkeiten des Piloten
+        //     (DrawSkillTab). Auf dem Trägerschiff (Weltraumkarte) zusätzlich
+        //     der Reiter "Karte". -------------------------------------------
+        const float panelH = 672.0f;
         Rectangle r{W * 0.5f - 400 * s, H * 0.5f - panelH * 0.5f * s, 800 * s, panelH * s};
         Panel(r);
         float x = r.x + 30 * s, y = r.y + 24 * s, bw = r.width - 60 * s;
@@ -1506,16 +1608,14 @@ DockRequest DrawDockPanel(const World& w, bool interactive, bool teamButton) {
         Text(title, x, y, 40 * s, Color{120, 210, 255, 255});
         TextRight("Kontostand  " + Num(me.balance), x + bw, y + 10 * s, 24 * s, ACCENT);
         y += 46 * s;
-        if (w.orbit) {
-            const char* tabNames[2] = {"Werft", "Karte"};
-            y += DockTabs(tabNames, 2, dockTab, x, y, bw, interactive);
-        }
-        if (w.orbit && dockTab == 1) {
+        const char* tabNames[4] = {"Schiff", "Ressourcen", "Geschick", "Karte"};
+        y += DockTabs(tabNames, w.orbit ? 4 : 3, dockTab, x, y, bw, interactive);
+        if (dockTab == 3) {
             DrawMapTab(w, me, x, y, bw, interactive, req);
-            Rectangle ub{x, r.y + r.height - 74 * s, bw, 50 * s};
-            if (Button(ub, undockLabel, 22 * s, true, interactive)) req.undock = true;
+        } else if (dockTab == 1 || dockTab == 2) {
+            DrawSkillTab(w, me, dockTab == 1, x, y, bw, interactive, req);
         } else {
-            Text("Rüste dein Schiff auf. Upgrades werden mit Ressourcenpunkten bezahlt.", x, y, 18 * s, MUTED);
+            Text("Aufrüstungen für dieses Schiff. Sie bleiben beim Schiff, auch wenn du wechselst.", x, y, 18 * s, MUTED);
             y += 34 * s;
 
             // t läuft in der Reihenfolge von cfg::Upgrade (Antrieb, Panzerung,
@@ -1583,10 +1683,9 @@ DockRequest DrawDockPanel(const World& w, bool interactive, bool teamButton) {
                 }
                 y += 82 * s;
             }
-            y += 6 * s;
-            Rectangle ub{x, y, bw, 50 * s};
-            if (Button(ub, undockLabel, 22 * s, true, interactive)) req.undock = true;
         }
+        Rectangle ub{x, r.y + r.height - 74 * s, bw, 50 * s};
+        if (Button(ub, undockLabel, 22 * s, true, interactive)) req.undock = true;
     }
 
     // F (dieselbe Taste wie zum Andocken) oder ESC verlassen die Station;

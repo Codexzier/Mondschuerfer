@@ -206,6 +206,12 @@ struct Wreck {
     int amount = 0;
     int initial = 0;
     float age = 0.0f;               // Sekunden seit dem Aufschlag (die ersten 60 s raucht es)
+    // Traktorstrahl: in diesem Schritt von einem Schiff gezogen (World::UpdatePlayer);
+    // sonst sinkt ein angehobenes Wrack wieder auf den Boden (World::Update)
+    bool towed = false;
+    // Mehrspieler-Client: letzter Stand vom Server; pos gleitet dorthin
+    // (UpdateCosmetics), damit ein gezogenes Wrack nicht ruckelt
+    Vector3 netPos{};
 };
 
 struct Bullet {
@@ -663,6 +669,13 @@ struct PlayerState {
     int upgrades[cfg::UP_COUNT] = {0, 0, 0, 0, 0};   // Stufe je cfg::Upgrade, 0..cfg::UPGRADE_MAX (des geflogenen Schiffs)
     int shipType = cfg::SHIP_START;              // Typ des geflogenen Schiffs (Index in World::settings.ships)
     std::vector<OwnedShip> hangar;               // weitere eigene Schiffe (je Typ höchstens eins)
+    // Skilltree (Werft, World::BuySkill): gehört dem Piloten, gilt für jedes Schiff
+    bool skillTree = false;                      // freigeschaltet (cfg::SKILLTREE_COST)
+    int skills[cfg::SK_COUNT] = {0, 0, 0, 0, 0}; // Stufe je cfg::Skill, 0..cfg::SKILL_MAX
+    // Combo-Kette (Fähigkeit SK_COMBO, World::ComboKill): Abschüsse in der
+    // laufenden Kette und Sekunden seit dem letzten (Kette endet nach cfg::COMBO_WINDOW)
+    int comboN = 0;
+    float comboT = 0.0f;
 
     float scanEnergy = cfg::SCANNER_MAX_ENERGY;
     bool scanOn = false;
@@ -854,6 +867,19 @@ public:
     // Handelsstation, Tab "Schiff": zu einem geparkten Schiff (hangar) wechseln.
     bool SwitchShip(PlayerState& ps, int type);
     float ScannerRadius(const PlayerState& ps) const;
+    // Skilltree (Werft): Preis der nächsten Stufe einer Fähigkeit (cfg::Skill),
+    // -1 = Maximum oder ungültig. SkillReady: Skilltree frei und Voraussetzung
+    // (cfg::SKILL_NEEDS) erfüllt. Prüfen wie BuyUpgrade nicht die Station.
+    int SkillCost(const PlayerState& ps, int skill) const;
+    bool SkillReady(const PlayerState& ps, int skill) const;
+    bool UnlockSkillTree(PlayerState& ps);     // false = schon frei oder kein Geld
+    bool BuySkill(PlayerState& ps, int skill);
+    // Wirkung der Fähigkeiten: Abbauzeit (Sammelmodul), Reichweite des
+    // Traktorstrahls (0 = keiner), Faktor der laufenden Combo-Kette (1 = keine)
+    float MiningTime(const PlayerState& ps) const;
+    float TractorRange(const PlayerState& ps) const;
+    float ComboFactor(const PlayerState& ps) const;
+    void ComboKill(PlayerState& ps);           // Abschuss durch diesen Spieler: Kette verlängern (DamageShip)
 
     // --- Mini-Missionen (Abschnitt "Missionen" in World.cpp) -----------------
     int MissionSlots() const;   // so viele Missionen gleichzeitig (Angebote + laufende)

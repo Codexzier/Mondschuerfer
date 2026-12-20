@@ -123,6 +123,8 @@ void World::CarryPilot(PlayerState& ps, const PlayerState& from, bool keepBalanc
     for (int u = 0; u < cfg::UP_COUNT; ++u) ps.upgrades[u] = from.upgrades[u];
     ps.shipType = from.shipType;
     ps.hangar = from.hangar;
+    ps.skillTree = from.skillTree;   // Skilltree gehört dem Piloten
+    for (int k = 0; k < cfg::SK_COUNT; ++k) ps.skills[k] = from.skills[k];
     ps.playTime = from.playTime;
     ps.kills = from.kills;
     ps.deaths = from.deaths;
@@ -377,9 +379,13 @@ bool World::CanSwitchMap(const PlayerState& ps, int target) const {
 // der Kartenwechsel frei.
 void World::OrbitBounty(PlayerState& ps, const Ship& s) {
     const bool elite = s.kind == ShipKind::Elite;
-    const int bounty = elite ? cfg::ORBIT_BOUNTY_ELITE : cfg::ORBIT_BOUNTY_PIRATE;
     const char* name = alien ? (elite ? "Tarnschiff" : "Alien-Jäger") : (elite ? "Elite-Pirat" : "Pirat");
-    OrbitPay(ps, bounty, Fmt("%s abgeschossen! +%s Punkte", name, Points(bounty).c_str()));
+    // Combo-Multiplikator (Skilltree, ComboKill lief schon in DamageShip):
+    // Prämie mal Faktor, auf Zehner gerundet
+    const float combo = ComboFactor(ps);
+    const int bounty = static_cast<int>(lroundf(static_cast<float>(elite ? cfg::ORBIT_BOUNTY_ELITE : cfg::ORBIT_BOUNTY_PIRATE) * combo / 10.0f)) * 10;
+    const std::string comboText = combo > 1.001f ? Fmt("  (Combo x%.2f)", combo) : std::string();
+    OrbitPay(ps, bounty, Fmt("%s abgeschossen! +%s Punkte%s", name, Points(bounty).c_str(), comboText.c_str()));
 }
 
 // Punkte aufs Konto (Abschuss, Anteil am Mutterschiff) mit Meldung; danach

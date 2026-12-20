@@ -141,6 +141,12 @@ static bool WriteSaveFile(const std::string& file, const World& w) {
     f << "lives " << me.lives << '\n';
     if (me.orbitGoal) f << "orbitgoal 1\n";
     if (me.alienGoal) f << "aliengoal 1\n";
+    // Skilltree des Piloten: skills Stufe je Fähigkeit (cfg::Skill)
+    if (me.skillTree) {
+        f << "skilltree 1\nskills";
+        for (int k = 0; k < cfg::SK_COUNT; ++k) f << ' ' << me.skills[k];
+        f << '\n';
+    }
     // Schiffstyp (vor "player", denn dort werden die Schiffswerte berechnet)
     // und geparkte Schiffe: hangar Typ Stufe Stufe Stufe Stufe Stufe Schild
     f << "shiptype " << me.shipType << '\n';
@@ -300,6 +306,15 @@ bool LoadGame(World& w) {
         if (key == "balance") ls >> me.balance;
         else if (key == "orbitgoal") { int v = 0; ls >> v; me.orbitGoal = v != 0; }
         else if (key == "aliengoal") { int v = 0; ls >> v; me.alienGoal = v != 0; }
+        else if (key == "skilltree") { int v = 0; ls >> v; me.skillTree = v != 0; }
+        else if (key == "skills") {
+            // fehlende Werte (älterer Spielstand mit weniger Fähigkeiten) bleiben 0
+            for (int k = 0; k < cfg::SK_COUNT; ++k) {
+                int v = 0;
+                if (!(ls >> v)) break;
+                me.skills[k] = std::clamp(v, 0, cfg::SKILL_MAX[k]);
+            }
+        }
         else if (key == "alien") {
             // Neue Station, dann Schild und Zeit wie gespeichert (0 Schild:
             // war gerade besiegt, es geht mit einer neuen weiter)

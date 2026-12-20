@@ -1149,6 +1149,8 @@ private:
             DockRequest req = DrawDockPanel(world_, dockFrames_ > 1, true);
             if (req.repair) world_.Repair();
             if (req.buy >= 0) world_.BuyUpgrade(req.buy);
+            if (req.unlockSkills) world_.UnlockSkillTree(world_.Me());
+            if (req.buySkill >= 0) world_.BuySkill(world_.Me(), req.buySkill);
             if (req.buyShip >= 0) world_.BuyShip(req.buyShip, req.tradeIn);
             if (req.switchShip >= 0) world_.SwitchShip(req.switchShip);
             if (req.acceptMission >= 0) world_.AcceptMission(req.acceptMission);

@@ -171,6 +171,37 @@ constexpr int UPGRADE_COST[UP_COUNT][UPGRADE_LEVELS] = {
     {4000, 9000, 15000, 22000, 0},     // Kanonen   (höchstens 4 Stufen, zusammen 50.000)
 };
 
+// Skilltree (nur in der Werft, World::BuySkill): Fähigkeiten des PILOTEN,
+// sie gelten für jedes seiner Schiffe (die Upgrades oben bleiben pro
+// Schiff). Erst einmal den Skilltree freischalten (SKILLTREE_COST), dann
+// die Fähigkeiten Stufe für Stufe kaufen. SKILL_NEEDS: Fähigkeit, die
+// mindestens Stufe 1 haben muss (-1 = keine Voraussetzung).
+// Die Zahlenwerte sind Teil von Netzwerkprotokoll (DockAction BuySkill),
+// Kontodatei und Spielstand: Reihenfolge nicht ändern, neue hinten anfügen.
+enum Skill { SK_COLLECT = 0, SK_TRACTOR = 1, SK_TRACTOR_RANGE = 2, SK_COUPLING = 3, SK_COMBO = 4, SK_COUNT = 5 };
+constexpr int SKILLTREE_COST = 5000;
+constexpr int SKILL_MAX[SK_COUNT]   = {10, 1, 5, 1, 5};
+constexpr int SKILL_COST[SK_COUNT]  = {1000, 15000, 3000, 15000, 5000};   // Preis jeder Stufe
+constexpr int SKILL_NEEDS[SK_COUNT] = {-1, -1, SK_TRACTOR, SK_TRACTOR, -1};
+constexpr const char* SKILL_NAMES[SK_COUNT] = {"Sammelmodul", "Traktorstrahl", "Traktor-Reichweite", "Traktor-Kupplung", "Combo-Multiplikator"};
+// Modifiziertes Sammelmodul: Abbauzeit je Stufe 5 % kürzer (Stufe 10: halbe MINING_TIME)
+constexpr float SKILL_COLLECT_STEP = 0.05f;
+// Traktorstrahl: Wracks bis TRACTOR_RANGE (je Stufe Reichweite +5 %) packen
+// und im Flug hinterherziehen, statt daneben stehenzubleiben. Das Wrack
+// schwebt TRACTOR_TOW_DIST hinter dem Heck auf TRACTOR_TOW_Y.
+constexpr float TRACTOR_RANGE = 15.0f;
+constexpr float TRACTOR_RANGE_STEP = 0.05f;
+constexpr float TRACTOR_TOW_DIST = 5.5f;
+constexpr float TRACTOR_TOW_Y = 1.4f;
+// Combo-Multiplikator: Abschüsse mit höchstens COMBO_WINDOW Sekunden Abstand
+// bilden eine Kette; jeder weitere Abschuss erhöht den Faktor um COMBO_STEP.
+// Höchstwert: COMBO_MAX_BASE auf Stufe 1, je weitere Stufe + COMBO_MAX_STEP
+// (Stufe 5: x4). Gilt nur für Abschussprämien (OrbitBounty).
+constexpr float COMBO_WINDOW = 4.0f;
+constexpr float COMBO_STEP = 0.25f;
+constexpr float COMBO_MAX_BASE = 2.0f;
+constexpr float COMBO_MAX_STEP = 0.5f;
+
 // Schiffstypen (Raumschiffsverkäufer)
 // Typ 0 ist das Startschiff. Die anderen kauft man beim Raumschiffsverkäufer.
 // Die Prozentwerte beziehen sich auf die Aufrüstungstabellen oben (Stufe 0

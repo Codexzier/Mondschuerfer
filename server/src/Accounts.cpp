@@ -559,6 +559,14 @@ bool Accounts::Load(std::string& error) {
             else if (k == "orbit") p.orbit = v == "2" ? 2 : v == "1" ? 1 : 0;
             else if (k == "orbitGoal") p.orbitGoal = v == "1";
             else if (k == "alienGoal") p.alienGoal = v == "1";
+            else if (k == "skillTree") p.skillTree = v == "1";
+            else if (k == "skills") {
+                // "3,1,0,0,2" -> Stufe je Fähigkeit (cfg::Skill), auf 0..SKILL_MAX begrenzt
+                std::istringstream is(v);
+                std::string part;
+                for (int sk = 0; sk < cfg::SK_COUNT && std::getline(is, part, ','); ++sk)
+                    ParseInt(part, p.skills[sk], 0, cfg::SKILL_MAX[sk]);
+            }
             else if (k == "upgrades") {
                 // "1,2,0,3" -> vier Stufen, jeweils auf 0..UPGRADE_LEVELS begrenzt
                 std::istringstream is(v);
@@ -819,6 +827,10 @@ void Accounts::SaveAccounts() {
         if (p.orbit > 0) out += p.orbit == 2 ? " orbit=2" : " orbit=1";
         if (p.orbitGoal) out += " orbitGoal=1";
         if (p.alienGoal) out += " alienGoal=1";
+        if (p.skillTree) {
+            out += " skillTree=1 skills=";
+            for (int sk = 0; sk < cfg::SK_COUNT; ++sk) out += (sk ? "," : "") + std::to_string(p.skills[sk]);
+        }
         out += "\n";
     }
     QueueWrite(PathOf(ACCOUNTS_FILE), std::move(out), false, "Konten");

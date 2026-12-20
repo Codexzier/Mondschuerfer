@@ -125,9 +125,9 @@ den **Optionen**.
 | E | Scanner an / aus |
 | F | Abbauen (an Lagerstätte oder Wrack) / Andocken (an Station) / Person bzw. Rettungskapsel einsammeln (Mission) |
 | R | Schild reparieren (an der Handelsstation) |
-| 1 – 4 | Upgrade kaufen (in der Werft) / Schiff kaufen (beim Raumschiffsverkäufer, mit Umschalt: in Zahlung geben) |
+| 1 – 5 | Upgrade bzw. Fähigkeit kaufen (Werft, je Reiter) / Schiff kaufen (beim Raumschiffsverkäufer, mit Umschalt: in Zahlung geben) |
 | 1 – 3 | Schiff wechseln (Handelsstation, Tab „Schiff“) / Mission annehmen (Tab „Missionen“) |
-| Tab | Karteireiter der Handelsstation wechseln (Station / Schiff / Missionen) |
+| Tab | Karteireiter wechseln (Handelsstation: Station / Schiff / Missionen; Werft: Schiff / Ressourcen / Geschick) |
 | ESC / P | Pause |
 | Enter | Chat (nur Mehrspieler): Eingabe öffnen, mit Text noch einmal Enter = senden, ESC = abbrechen |
 | H | Steuerung einblenden |
@@ -292,9 +292,19 @@ glimmen.
   Dort kann auch der Schild repariert werden (2 Punkte pro Schildpunkt).
   Je mehr Ressourcen insgesamt abgeliefert wurden, desto größer wird die Station:
   8 Ausbaustufen mit Korridoren, Hangars, Kuppeln, Antennen, Geschütztürmen und Raketen.
-- **Werft:** Upgrades für Antrieb (Tempo), Panzerung (maximaler Schild), Bewaffnung
-  (Schaden und Feuerrate) und Lager (Kapazität), jeweils 5 Stufen. Bezahlt wird mit
-  Ressourcenpunkten, das senkt also den Kontostand.
+- **Werft (Skilltree):** Reiter „Schiff“: Upgrades für Antrieb (Tempo), Panzerung (maximaler
+  Schild), Bewaffnung (Schaden und Feuerrate), Lager (Kapazität) und Kanonen. Sie gehören zum
+  Schiff und stehen nur noch hier, nicht mehr oben links. Für 5.000 Punkte schaltest du den
+  Skilltree frei; seine Fähigkeiten gehören dir als Pilot und gelten für jedes Schiff:
+  - Reiter „Ressourcen“: **Sammelmodul** (je Stufe 5 % kürzere Abbauzeit, 10 Stufen à 1.000),
+    **Traktorstrahl** (15.000: Wracks bis 15 m greifen und im Flug mitziehen, statt daneben
+    stehenzubleiben), **Traktor-Reichweite** (+5 % je Stufe, 5 Stufen à 3.000) und
+    **Traktor-Kupplung** (15.000, braucht den Traktorstrahl, für Container-Missionen).
+  - Reiter „Geschick“: **Combo-Multiplikator** (5 Stufen à 5.000): Abschüsse mit höchstens 4 s
+    Abstand bilden eine Kette, jeder weitere bringt +0,25 auf die Abschussprämie, auf Stufe 1
+    bis x2, je Stufe +0,5 bis x4. Die laufende Kette steht oben links.
+
+  Bezahlt wird mit Ressourcenpunkten, das senkt also den Kontostand.
 - **Raumschiffsverkäufer** (lime-grüne Station südlich der Mitte): Hier gibt es weitere Schiffe.
   Beim Kauf wird das alte Schiff geparkt, oder du gibst es in Zahlung (50 % von Kaufpreis und
   bezahlten Upgrades werden gutgeschrieben). Jedes Schiff hat eigene Upgrades, sie lassen sich

@@ -601,7 +601,7 @@ std::vector<uint8_t> Encode(const DockActionMsg& m) {
 
 bool Decode(Reader& r, DockActionMsg& m) {
     const uint8_t a = r.U8();
-    if (a > static_cast<uint8_t>(DockActionType::SwitchMap)) return false;
+    if (a > static_cast<uint8_t>(DockActionType::BuySkill)) return false;
     m.action = static_cast<DockActionType>(a);
     m.param = r.U8();
     return r.ok();
@@ -792,19 +792,23 @@ std::vector<uint8_t> Encode(const SnapshotMsg& m) {
         w.U8(QUnit(e.thrustVisual));
         // Mehrere Ja/Nein-Werte in EINEM Byte ("Bitfeld"): Bit 0 (Wert 1) =
         // stürzt ab, Bit 1 (2) = Scanner an, Bit 2 (4) = baut ab, Bit 3 (8)
-        // = Kartenwechsel frei, Bit 4 (16) = Alien-Station besiegt. Decode
-        // prüft jedes Bit mit "flags & Wert".
+        // = Kartenwechsel frei, Bit 4 (16) = Alien-Station besiegt, Bit 5
+        // (32) = Skilltree frei. Decode prüft jedes Bit mit "flags & Wert".
         uint8_t flags = 0;
         if (e.crashing) flags |= 1;
         if (e.scanOn) flags |= 2;
         if (e.mining) flags |= 4;
         if (e.orbitGoal) flags |= 8;
         if (e.alienGoal) flags |= 16;
+        if (e.skillTree) flags |= 32;
         w.U8(flags);
         w.I32(e.cargo);
         w.I32(e.cargoMax);
         w.I64(e.balance);
         for (uint8_t u : e.upgrades) w.U8(u);
+        for (uint8_t k : e.skills) w.U8(k);
+        w.U8(e.comboN);
+        w.F32(e.comboT);
         w.U8(e.shipType);
         const size_t nh = std::min<size_t>(e.hangar.size(), MAX_HANGAR);
         w.U8(static_cast<uint8_t>(nh));
@@ -939,6 +943,7 @@ std::vector<uint8_t> Encode(const SnapshotMsg& m) {
         const SnapWreck& k = m.wrecks[i];
         w.U32(k.id);
         w.I16(QPos(k.x));
+        w.U8(QHeight(k.y));
         w.I16(QPos(k.z));
         w.U16(QAngle(k.yaw));
         w.U16(QAngle(k.tilt));
@@ -1036,10 +1041,14 @@ bool Decode(Reader& r, SnapshotMsg& m) {
         e.mining = (flags & 4) != 0;
         e.orbitGoal = (flags & 8) != 0;
         e.alienGoal = (flags & 16) != 0;
+        e.skillTree = (flags & 32) != 0;
         e.cargo = r.I32();
         e.cargoMax = r.I32();
         e.balance = r.I64();
         for (uint8_t& u : e.upgrades) u = r.U8();
+        for (uint8_t& k : e.skills) k = r.U8();
+        e.comboN = r.U8();
+        e.comboT = r.F32();
         e.shipType = r.U8();
         const uint8_t nh = r.U8();
         if (nh > MAX_HANGAR) return false;
@@ -1182,6 +1191,7 @@ bool Decode(Reader& r, SnapshotMsg& m) {
         SnapWreck k;
         k.id = r.U32();
         k.x = DPos(r.I16());
+        k.y = DHeight(r.U8());
         k.z = DPos(r.I16());
         k.yaw = DAngle(r.U16());
         k.tilt = DAngle(r.U16());

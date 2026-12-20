@@ -1869,7 +1869,16 @@ void World::Draw(const Camera3D& cam) const {
         bool ok = false;
         for (const auto& d : deposits) if (me.mineKind == 1 && d.id == me.mineId) { t = d.pos; ok = true; }
         for (const auto& w : wrecks) if (me.mineKind == 2 && w.id == me.mineId) { t = w.pos; ok = true; }
-        if (ok) beam(player.pos, t);
+        if (ok && me.mineKind == 2 && TractorRange(me) > 0.0f) {
+            // Traktorstrahl (Skilltree): hellblau zum gezogenen Wrack, auf dessen Höhe
+            const float tw = 0.1f + 0.04f * sinf(time * 14.0f);
+            const Vector3 from{player.pos.x, player.pos.y - 0.3f, player.pos.z};
+            const Vector3 to{t.x, t.y + 0.4f, t.z};
+            DrawCylinderEx(from, to, tw, tw * 2.2f, 8, Color{120, 200, 255, 150});
+            DrawCylinderEx(from, to, tw * 2.5f, tw * 5.0f, 8, Color{60, 120, 200, 60});
+        } else if (ok) {
+            beam(player.pos, t);
+        }
     }
     // Abbaustrahlen der anderen Schiffe (Händler und, im Mehrspieler, andere Spieler)
     // Ziel aus s.mineTarget: im Einzelspieler von der KI (Ai.cpp) gesetzt,
