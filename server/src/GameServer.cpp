@@ -697,6 +697,7 @@ void GameServer::ApplyInputs() {
         // ohne Tastendrücke (sonst würde ein Druck mehrfach wirken).
         in.thrust = std::clamp(c.held.thrust, -1.0f, 1.0f);
         in.turn = std::clamp(c.held.turn, -1.0f, 1.0f);
+        in.strafe = c.held.foot ? 0.0f : std::clamp(c.held.strafe, -1.0f, 1.0f);
         in.fire = c.held.fire;
         if (tick_ < c.noInteractUntilTick) in.interact = false;
         ps->input = in;

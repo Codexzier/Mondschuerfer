@@ -92,6 +92,7 @@ enum class StationType { Trade = 0, Shipyard = 1, Dealer = 2 };
 struct ShipInput {
     float thrust = 0.0f;   // -1..1 (negativ = bremsen/rückwärts)
     float turn = 0.0f;     // -1 (rechts) .. 1 (links)
+    float strafe = 0.0f;   // -1 (links) .. 1 (rechts): seitlich fliegen, die Nase bleibt
     bool fire = false;     // gedrückt halten = Dauerfeuer (begrenzt durch fireInterval)
     // Einmalige Tastendrücke: nur in EINEM Schritt true (Scanner an/aus,
     // F = andocken/abbauen/abbrechen). Der Server bildet sie aus Zählern in

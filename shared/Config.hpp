@@ -93,6 +93,11 @@ constexpr float DOCK_RANGE = 15.0f;
 // das vorhergesagte Schiff bei jeder Drehung vom Server abweichen.
 constexpr float PLAYER_TURN_RATE = 2.9f;
 
+// Seitlich fliegen (A/D, Controller LB/RB): Schub quer zur Nase mit 60 % der
+// Kraft des Hauptschubs; quer fliegt das Schiff höchstens 60 % seines
+// Höchsttempos. Gilt wie PLAYER_TURN_RATE für Server und Client-Vorhersage.
+constexpr float SHIP_STRAFE_FACTOR = 0.6f;
+
 // Waffen
 // PLAYER_FIRE_INTERVAL und PLAYER_DAMAGE werden derzeit nirgends benutzt: Die
 // echten Werte des Spielerschiffs kommen aus WEAPON_RATE[0] / WEAPON_DAMAGE[0]

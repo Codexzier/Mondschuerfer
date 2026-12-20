@@ -97,7 +97,8 @@ namespace net {
 //             AcceptMission beim Raumschiffsverkäufer im All) und eigene Funksprüche
 //             dort (SnapMe::cue: neue Nummern ab cfg::CUE_NEWSTART).
 // Version 22: eigener Chat im Command Center (ChatMsg/ChatLineMsg::channel).
-constexpr uint16_t PROTOCOL_VERSION = 20;
+// Version 23: Seitlich fliegen (InputRecord::strafe auch im Schiff).
+constexpr uint16_t PROTOCOL_VERSION = 23;
 constexpr uint16_t DEFAULT_PORT = 7777;
 
 constexpr int TICK_RATE = 30;                    // Simulationsschritte pro Sekunde (Server und Vorhersage)
@@ -295,7 +296,7 @@ struct InputRecord {
     // die Eingaben der Figur (TrooperInput). Sprung und Nachladen gelten nur
     // für diesen einen Schritt; fire wie oben.
     bool foot = false;
-    float forward = 0.0f, strafe = 0.0f;   // -1..1
+    float forward = 0.0f, strafe = 0.0f;   // -1..1 (strafe auch im Schiff: seitlich fliegen)
     float yaw = 0.0f, pitch = 0.0f;        // Blickrichtung (Bogenmaß)
     bool jump = false, sprint = false, reload = false, sample = false;
 };
