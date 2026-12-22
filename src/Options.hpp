@@ -108,7 +108,7 @@ private:
     // ROW_PIXEL .. ROW_NEBULA sind die Grafikeffekte (EffectLevel usw.).
     enum Row {
         ROW_TABS, ROW_MUSIC, ROW_VOLUME, ROW_CLIPS, ROW_SUBTITLES, ROW_TILT, ROW_MSAA, ROW_FXAA,
-        ROW_PIXEL, ROW_SHADOWS, ROW_SAND, ROW_TRAIL, ROW_FLASH, ROW_STONES, ROW_DUST, ROW_NEBULA, ROW_TRACKS, ROW_TANK, ROW_BARS,
+        ROW_PIXEL, ROW_SHADOWS, ROW_SAND, ROW_TRAIL, ROW_FLASH, ROW_STONES, ROW_DUST, ROW_NEBULA, ROW_TRACKS, ROW_KEYS, ROW_TANK, ROW_BARS,
 #ifdef MONDSCHUERFER_CLIP_TESTER
         ROW_CLIPTEST,   // Knopf "Teste Video Datei abspielen"
 #endif
@@ -127,6 +127,9 @@ private:
 
     // Untertitel der Funksprüche an/aus, wird wie SetMusicOn sofort gespeichert.
     void SetSubtitlesOn(bool on);
+
+    // Tastatur im Flug: A/D seitlich (an) oder A/D drehen (aus), ebenfalls sofort gespeichert.
+    void SetAdStrafeOn(bool on);
 
     // Tank-Steuerung des Controllers an/aus, ebenfalls sofort gespeichert.
     void SetTankSteeringOn(bool on);

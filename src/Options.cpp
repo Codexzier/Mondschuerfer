@@ -36,7 +36,8 @@
 //                   sowie für die Dauer der Fahrspuren der Rover (Render.cpp).
 //                   Zwölf Zeilen: etwas niedriger als auf den anderen Seiten
 //                   (kGfxRowH), damit das Fenster noch auf 900 Pixel passt.
-//      "Steuerung": Umschalter Tank-Steuerung, feste Tabelle (kControls unten)
+//      "Steuerung": Umschalter A/D seitlich, Tank-Steuerung und HP-Balken,
+//                   Tabelle (kControls unten)
 //   5. Knopf "Zurück".
 // Das Fenster ist immer so hoch wie die längste Seite, damit es beim
 // Wechseln der Seite nicht springt.
@@ -85,8 +86,10 @@ struct ControlRow {
 };
 
 const ControlRow kControls[] = {
-    {"Drehen / Flugrichtung", "Y / X, Pfeiltasten", "Linker Stick", "Linker Stick"},
-    {"Seitlich fliegen", "A / D", "LB / RB", "L1 / R1"},
+    // Die Tastatur-Spalte der ersten beiden Zeilen richtet sich beim Zeichnen
+    // nach der Zeile "A/D seitlich" (hier der Standard, aus).
+    {"Drehen / Flugrichtung", "A / D, Pfeiltasten", "Linker Stick", "Linker Stick"},
+    {"Seitlich fliegen", "Y / X", "LB / RB", "L1 / R1"},
     {"Schub / Bremsen", "W / S", "RT / LT", "R2 / L2"},
     {"Hinfliegen", "Linksklick auf den Boden", "-", "-"},
     {"Dem Mauszeiger folgen", "Linke Maustaste halten", "-", "-"},
@@ -127,7 +130,8 @@ constexpr float kButtonH = 50.0f;    // Höhe des Knopfs "Zurück"
 // Höhe des Inhalts der einzelnen Seiten (in derselben Reihenfolge wie in Draw):
 //   Ton:       vier Zeilen, Hinweiszeile 42
 //   Grafik:    zwölf (niedrigere) Zeilen, Hinweiszeile 42
-//   Steuerung: eine Zeile (Tank-Steuerung), Hinweiszeile 30, Tabellenkopf 30, Tabellenzeilen
+//   Steuerung: drei Zeilen (A/D seitlich, Tank-Steuerung, HP-Balken), Hinweiszeile 30,
+//              Tabellenkopf 30, Tabellenzeilen
 float SoundHeight() { return 4.0f * (kRowH + kRowGap) + 42.0f; }
 float GraphicsHeight() { return 12.0f * (kGfxRowH + kGfxRowGap) + 42.0f; }
 
@@ -146,7 +150,7 @@ const char* const kShadowNames[] = {"Aus", "Niedrig", "Mittel", "Hoch"};
 const char* const kTrailNames[] = {"Aus", "Kurz", "Mittel", "Lang"};
 const char* const kStoneNames[] = {"Aus", "Nur zu Fuß", "Immer"};
 const char* const kDustNames[] = {"Aus", "Staub", "Staub und Streifen"};
-float ControlsHeight() { return 2.0f * (kRowH + kRowGap) + 30.0f + 30.0f + kControlCount * kTableRowH; }
+float ControlsHeight() { return 3.0f * (kRowH + kRowGap) + 30.0f + 30.0f + kControlCount * kTableRowH; }
 
 // Gesamthöhe des Fensters: Rand 24, Überschrift 64, Karteireiter, Abstand 20,
 // die längste Seite, Abstand 16, Knopf, Rand 24.
@@ -357,6 +361,12 @@ void OptionsScreen::SetSubtitlesOn(bool on) {
 }
 
 // Wie SetSubtitlesOn; Controls.cpp liest den Wert jedes Frame aus g_clientConfig.
+void OptionsScreen::SetAdStrafeOn(bool on) {
+    g_clientConfig.adStrafe = on;
+    g_clientConfig.Save();
+}
+
+// Wie SetSubtitlesOn; Controls.cpp liest den Wert jedes Frame aus g_clientConfig.
 void OptionsScreen::SetTankSteeringOn(bool on) {
     g_clientConfig.tankSteering = on;
     g_clientConfig.Save();
@@ -388,6 +398,7 @@ int OptionsScreen::RowsOf(int tab, int* rows) {
         for (int r = ROW_PIXEL; r <= ROW_NEBULA; ++r) rows[n++] = r;
         rows[n++] = ROW_TRACKS;
     } else if (tab == TAB_CONTROLS) {
+        rows[n++] = ROW_KEYS;
         rows[n++] = ROW_TANK;
         rows[n++] = ROW_BARS;
     }
@@ -456,7 +467,7 @@ bool OptionsScreen::Draw() {
     if (tab_ == TAB_CLIPTEST && tester_.Typing()) keys = false;   // Tasten gehören dem Pfadfeld
     bool testPlay = false;   // Knopf "Teste Video Datei abspielen" per Enter/A
 #endif
-    bool toggle = false, toggleSubs = false, toggleTank = false, toggleBars = false, close = false;
+    bool toggle = false, toggleSubs = false, toggleKeys = false, toggleTank = false, toggleBars = false, close = false;
     float volStep = 0.0f, clipStep = 0.0f, tiltStep = 0.0f, fxaaStep = 0.0f;
     int msaaStep = 0, trackStep = 0, effectStep = 0;
     const bool padA = keys && PadPressed(GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
@@ -493,6 +504,7 @@ bool OptionsScreen::Draw() {
         if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_SPACE)) {
             if (sel_ == ROW_MUSIC) toggle = true;
             else if (sel_ == ROW_SUBTITLES) toggleSubs = true;
+            else if (sel_ == ROW_KEYS) toggleKeys = true;
             else if (sel_ == ROW_TANK) toggleTank = true;
             else if (sel_ == ROW_BARS) toggleBars = true;
 #ifdef MONDSCHUERFER_CLIP_TESTER
@@ -757,6 +769,23 @@ bool OptionsScreen::Draw() {
         overRow = tester_.Draw(Rectangle{x, y, iw, h}, sel_ == ROW_CLIPTEST);
 #endif
     } else {
+        // Zeile "A/D seitlich": wie die Zeile "Untertitel", schaltet um, welches
+        // Tastenpaar im Flug dreht und welches seitlich fliegt (Controls.cpp).
+        const Rectangle rowKeys{x, y, iw, kRowH * s};
+        const bool overKeys = CheckCollisionPointRec(mouse, rowKeys);
+        if (overKeys && MouseMoved()) sel_ = ROW_KEYS;
+        DrawRow(rowKeys, sel_ == ROW_KEYS);
+        Text("A/D seitlich", x + 22 * s, y + labelY, label, TEXT);
+        const Rectangle keysSw{x + kCtrlX * s, y + 9 * s, 120 * s, kRowH * s - 18 * s};
+        const bool keysClicked = Toggle(keysSw, g_clientConfig.adStrafe, 20 * s, sel_ == ROW_KEYS);
+        if (keysClicked || (overKeys && PointerPressed())) {
+            toggleKeys = true;
+            sel_ = ROW_KEYS;
+        }
+        Text(g_clientConfig.adStrafe ? "A/D = seitlich, Y/X = drehen" : "A/D = drehen, Y/X = seitlich (Standard)",
+             keysSw.x + keysSw.width + 30 * s, y + (kRowH * s - 17 * s) * 0.5f, 17 * s, MUTED);
+        y += (kRowH + kRowGap) * s;
+
         // Zeile "Tank-Steuerung": wie die Zeile "Untertitel", schaltet um,
         // wie der linke Stick im Flug lenkt (Controls.cpp).
         const Rectangle rowTank{x, y, iw, kRowH * s};
@@ -788,7 +817,7 @@ bool OptionsScreen::Draw() {
         }
         Text("Schild über den Gegnern zu Fuß", barsSw.x + barsSw.width + 30 * s, y + (kRowH * s - 17 * s) * 0.5f, 17 * s, MUTED);
         y += (kRowH + kRowGap) * s;
-        overRow = overTank || overBars;
+        overRow = overKeys || overTank || overBars;
 
         // Steuerung: Übersicht, nur Anzeige
         Text("Tastatur, Maus und Controller gehen jederzeit, auch gemischt.", x, y + 2 * s, 17 * s, MUTED);
@@ -806,6 +835,8 @@ bool OptionsScreen::Draw() {
             // findet beim Lesen quer über die Spalten leichter die richtige Zeile.
             if (i % 2 == 0) DrawRectangleRec({x, ry, iw, rowH}, Color{255, 255, 255, 10});
             const char* cells[4] = {kControls[i].action, kControls[i].keyboard, kControls[i].xbox, kControls[i].playstation};
+            if (g_clientConfig.adStrafe && i == 0) cells[1] = "Y / X, Pfeiltasten";
+            if (g_clientConfig.adStrafe && i == 1) cells[1] = "A / D";
             for (int c = 0; c < 4; ++c) {
                 const bool none = cells[c][0] == '-' && cells[c][1] == '\0';
                 const Color col = c == 0 ? TEXT : (none ? Color{100, 106, 120, 255} : Color{255, 200, 140, 230});
@@ -836,6 +867,7 @@ bool OptionsScreen::Draw() {
     if (padA && !(PadPointerActive() && (overRow || overTabs || backHover))) {
         if (sel_ == ROW_MUSIC) toggle = true;
         else if (sel_ == ROW_SUBTITLES) toggleSubs = true;
+        else if (sel_ == ROW_KEYS) toggleKeys = true;
         else if (sel_ == ROW_TANK) toggleTank = true;
         else if (sel_ == ROW_BARS) toggleBars = true;
 #ifdef MONDSCHUERFER_CLIP_TESTER
@@ -882,6 +914,10 @@ bool OptionsScreen::Draw() {
         SetSubtitlesOn(!g_clientConfig.subtitles);
         g_audio.Play(Sfx::UiConfirm);
     }
+    if (toggleKeys) {
+        SetAdStrafeOn(!g_clientConfig.adStrafe);
+        g_audio.Play(Sfx::UiConfirm);
+    }
     if (toggleTank) {
         SetTankSteeringOn(!g_clientConfig.tankSteering);
         g_audio.Play(Sfx::UiConfirm);
@@ -890,7 +926,7 @@ bool OptionsScreen::Draw() {
         SetEnemyBarsOn(!g_clientConfig.enemyBars);
         g_audio.Play(Sfx::UiConfirm);
     }
-    if ((sel_ != before || tab_ != tabBefore) && !toggle && !toggleSubs && !toggleTank && !toggleBars) g_audio.Play(Sfx::UiMove);
+    if ((sel_ != before || tab_ != tabBefore) && !toggle && !toggleSubs && !toggleKeys && !toggleTank && !toggleBars) g_audio.Play(Sfx::UiMove);
     if (close) {
         Close();
         return true;
