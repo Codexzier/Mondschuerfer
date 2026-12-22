@@ -1565,6 +1565,14 @@ void GameServer::HandleDockAction(Client& c, const net::DockActionMsg& m) {
             // aufrüsten an der Werft; param wird in BuyUpgrade/UpgradeCost geprüft
             if (st.type == StationType::Shipyard && m.param < cfg::UP_COUNT) w.BuyUpgrade(*ps, m.param);
             break;
+        case net::DockActionType::UnlockSkills:
+            // Skilltree nur in der Werft
+            if (st.type == StationType::Shipyard) w.UnlockSkillTree(*ps);
+            break;
+        case net::DockActionType::BuySkill:
+            // Fähigkeit kaufen (Werft); Stufe, Preis und Voraussetzung prüft BuySkill
+            if (st.type == StationType::Shipyard && m.param < cfg::SK_COUNT) w.BuySkill(*ps, m.param);
+            break;
         case net::DockActionType::BuyShip:
             // Schiff kaufen beim Raumschiffsverkäufer; Bit 7 = in Zahlung geben.
             // Typ und Preis prüft BuyShip.
@@ -2876,6 +2884,10 @@ net::SnapshotMsg GameServer::MakeSnapshot(const Client& c) const {
         e.mining = ps->mining;
         e.orbitGoal = ps->orbitGoal;
         e.alienGoal = ps->alienGoal;
+        e.skillTree = ps->skillTree;
+        for (int k = 0; k < cfg::SK_COUNT; ++k) e.skills[k] = static_cast<uint8_t>(std::clamp(ps->skills[k], 0, cfg::SKILL_MAX[k]));
+        e.comboN = static_cast<uint8_t>(std::clamp(ps->comboN, 0, 255));
+        e.comboT = ps->comboT;
         e.mineKind = static_cast<uint8_t>(std::clamp(ps->mineKind, 0, 255));
         e.mineId = ps->mineId;
         e.mineT = ps->mineT;
@@ -3027,6 +3039,7 @@ net::SnapshotMsg GameServer::MakeSnapshot(const Client& c) const {
         net::SnapWreck sw;
         sw.id = static_cast<uint32_t>(wr.id);
         sw.x = wr.pos.x;
+        sw.y = wr.pos.y;
         sw.z = wr.pos.z;
         sw.yaw = wr.yaw;
         sw.tilt = wr.tilt;
@@ -3370,6 +3383,8 @@ void GameServer::RestoreProgress(PlayerState& ps, const PlayerProgress& p) {
     ps.goals = std::max(0, p.goals);
     ps.orbitGoal = p.orbitGoal;
     ps.alienGoal = p.alienGoal;
+    ps.skillTree = p.skillTree;
+    for (int k = 0; k < cfg::SK_COUNT; ++k) ps.skills[k] = std::clamp(p.skills[k], 0, cfg::SKILL_MAX[k]);
     ps.lastRole = p.role == 1 ? PlayerRole::Trooper : PlayerRole::Pilot;   // Vorauswahl der Rollenwahl
     ps.sgTotal.points = std::max(0, p.sgPoints);
     ps.sgTotal.samples = std::max(0, p.sgSamples);
@@ -3430,6 +3445,8 @@ PlayerProgress GameServer::CaptureProgress(const PlayerState& ps) const {
     p.goals = ps.goals;
     p.orbitGoal = ps.orbitGoal;
     p.alienGoal = ps.alienGoal;
+    p.skillTree = ps.skillTree;
+    for (int k = 0; k < cfg::SK_COUNT; ++k) p.skills[k] = ps.skills[k];
     p.role = static_cast<int>(ps.role);
     p.sgPoints = ps.sgTotal.points;
     p.sgSamples = ps.sgTotal.samples;

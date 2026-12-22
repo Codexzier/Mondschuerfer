@@ -248,6 +248,25 @@ Ship World::MakeShip(ShipKind kind, Vector3 pos) {
             s.damage = cfg::WEAPON_DAMAGE[cfg::UPGRADE_LEVELS];
             s.fireInterval = cfg::WEAPON_RATE[cfg::UPGRADE_LEVELS];
             break;
+        case ShipKind::Ally:
+            // Verbündeter Jäger der Schlachtkarte (Battle.cpp): so stark wie
+            // ein Alien-Jäger, Faction::Player (Spieler treffen ihn nicht)
+            s.faction = Faction::Player;
+            s.model = ModelId("craft_racer");
+            s.maxHp = s.hp = 50.0f + tier * 12.0f;
+            s.maxSpeed = 15.0f + tier * 0.8f;
+            s.turnRate = 2.4f;
+            s.damage = cfg::PIRATE_DAMAGE;
+            s.fireInterval = 0.85f;
+            break;
+        case ShipKind::Freighter:
+            // Alien-Frachter der Container-Mission: langsam, ohne Waffen
+            s.faction = Faction::Pirate;
+            s.model = mdl.cargoB;
+            s.maxHp = s.hp = cfg::CONTAINER_FREIGHTER_HP;
+            s.maxSpeed = cfg::CONTAINER_FREIGHTER_SPEED;
+            s.turnRate = 1.6f;
+            break;
     }
     return s;
 }
@@ -262,16 +281,24 @@ Ship World::MakeShip(ShipKind kind, Vector3 pos) {
 // Alien-Station (AlienStation.cpp): Die Aliens starten an der Hülle ihrer
 // Station (ohne Station irgendwo draußen), ein Anteil
 // cfg::ALIEN_CLOAKER_SHARE sind Tarnschiffe (Typ 2, ShipKind::Elite).
+// Schlachtkarte (Battle.cpp): ebenso, an einem der Alien-Großkampfschiffe.
 void World::SpawnPirate() {
     Vector3 p{};
+    std::vector<const Capital*> home;
+    for (const Capital& c : capitals)
+        if (c.alien) home.push_back(&c);
     if (alien && !spaceStations.empty()) {
         const SpaceStation& st = spaceStations[0];
         const float ang = Rand(0.0f, 2.0f * PI);
         p = {st.pos.x + sinf(ang) * (st.r + 6.0f), 0.0f, st.pos.z + cosf(ang) * (st.r + 6.0f)};
+    } else if (battle && !home.empty()) {
+        const Capital& c = *home[static_cast<size_t>(RandInt(0, static_cast<int>(home.size()) - 1))];
+        const float ang = Rand(0.0f, 2.0f * PI);
+        p = {c.pos.x + sinf(ang) * (c.r + 8.0f), 0.0f, c.pos.z + cosf(ang) * (c.r + 8.0f)};
     } else {
         p = RandomFreePos(cfg::STATION_SAFE_RADIUS + 25.0f, ships.empty() ? 0.0f : 70.0f);
     }
-    float eliteChance = alien ? cfg::ALIEN_CLOAKER_SHARE : std::clamp(static_cast<float>(totalDelivered) / 70000.0f, 0.0f, 0.45f);
+    float eliteChance = alien || battle ? cfg::ALIEN_CLOAKER_SHARE : std::clamp(static_cast<float>(totalDelivered) / 70000.0f, 0.0f, 0.45f);
     ShipKind k = Rand(0, 1) < eliteChance ? ShipKind::Elite : ShipKind::Pirate;
     Ship s = MakeShip(k, p);
     s.ai = AiState::Wander;
@@ -411,6 +438,9 @@ void World::SpawnPlayerShip(PlayerState& ps) {
 void World::ResetProgress(PlayerState& ps) {
     ps.balance = cfg::START_BALANCE;
     for (int& u : ps.upgrades) u = 0;
+    ps.skillTree = false;            // wie im Einzelspieler nach dem Spielende: Skilltree von vorn
+    for (int& k : ps.skills) k = 0;
+    ps.comboN = 0;
     ps.shipType = cfg::SHIP_START;   // auch gekaufte Schiffe sind weg
     ps.hangar.clear();
     ps.scanEnergy = cfg::SCANNER_MAX_ENERGY;
@@ -472,6 +502,13 @@ void World::Update(float dt) {
         }
     }
     if (outcome != Outcome::None) outcomeT += dt;
+
+    // Combo-Kette: endet COMBO_WINDOW Sekunden nach dem letzten Abschuss
+    for (auto& ps : players) {
+        if (ps.comboN <= 0) continue;
+        ps.comboT += dt;
+        if (ps.comboT > cfg::COMBO_WINDOW) ps.comboN = 0;
+    }
 
     for (auto& ps : players) UpdatePlayer(ps, dt);
     UpdateTroopers(dt);   // Figuren zu Fuß (Trooper.cpp)
@@ -559,7 +596,17 @@ void World::Update(float dt) {
                 // Zehner abgerundet. Abschießen lohnt sich also immer etwas.
                 // Weltraumkarte: kein Wrack (es gibt dort nichts zu verkaufen,
                 // Abschüsse bringen gleich Punkte, OrbitBounty).
+                // Schlachtkarte: Trümmer je Schiffsart (Config.hpp, BATTLE_SALVAGE_*),
+                // auch von Abschüssen der Verbündeten; verkauft am Trägerschiff.
                 if (s.kind == ShipKind::Player) PlayerShipLost(s);
+                if (battle) {
+                    const int salvage = s.kind == ShipKind::Elite       ? cfg::BATTLE_SALVAGE_ELITE
+                                        : s.kind == ShipKind::Ally      ? cfg::BATTLE_SALVAGE_ALLY
+                                        : s.kind == ShipKind::Freighter ? cfg::BATTLE_SALVAGE_FREIGHTER
+                                                                        : cfg::BATTLE_SALVAGE_PIRATE;
+                    AddBattleWreck(s.pos, s.model, salvage);
+                    continue;
+                }
                 if (orbit) continue;
                 Wreck w;
                 w.id = nextId++;
@@ -608,8 +655,14 @@ void World::Update(float dt) {
 
     // Wracks altern; die ersten 60 s steigt gelegentlich Rauch auf (im
     // Schnitt in jedem 31. Schritt ein Teilchen)
+    // Ein Wrack, das kein Traktorstrahl mehr hält, sinkt wieder auf den
+    // Boden (0,15 wie beim Aufschlag; Schlachtkarte: BATTLE_WRECK_Y). towed
+    // setzt UpdatePlayer in jedem Schritt neu, deshalb wird es hier zurückgesetzt.
+    const float restY = WreckRestY();
     for (auto& w : wrecks) {
         w.age += dt;
+        if (!w.towed && w.pos.y > restY) w.pos.y = std::max(restY, w.pos.y - 3.0f * dt);
+        w.towed = false;
         if (!isServer && RandInt(0, 30) == 0 && w.age < 60.0f) {
             Particle sm;
             sm.pos = Vector3Add(w.pos, {Rand(-0.6f, 0.6f), 0.6f, Rand(-0.6f, 0.6f)});
@@ -622,14 +675,16 @@ void World::Update(float dt) {
     }
 
     // Aufräumen: erschöpfte Lagerstätten und Wracks. Wracks verschwinden
-    // spätestens nach 300 s (5 min), damit die Karte nicht vollläuft.
+    // spätestens nach 300 s (5 min, Schlachtkarte BATTLE_WRECK_LIFE), damit
+    // die Karte nicht vollläuft.
     // depositRevision zählt hoch: Der Server schickt die geänderte Liste.
     auto depEnd = std::remove_if(deposits.begin(), deposits.end(), [](const Deposit& d) { return d.amount <= 0; });
     int removedDeposits = static_cast<int>(deposits.end() - depEnd);
     deposits.erase(depEnd, deposits.end());
     if (removedDeposits > 0) ++depositRevision;
+    const float wreckLife = battle ? cfg::BATTLE_WRECK_LIFE : 300.0f;
     wrecks.erase(std::remove_if(wrecks.begin(), wrecks.end(),
-                                [](const Wreck& w) { return w.amount <= 0 || w.age > 300.0f; }),
+                                [wreckLife](const Wreck& w) { return w.amount <= 0 || w.age > wreckLife; }),
                  wrecks.end());
 
     // Neue Lagerstätten (im Mehrspieler schneller, je mehr Spieler da sind).
@@ -662,8 +717,9 @@ void World::Update(float dt) {
         if (s.kind == ShipKind::Miner) ++miners;
     }
     // Weltraumkarte (Einzelspieler): feste Anzahl cfg::ORBIT_PIRATES,
-    // Alien-Station cfg::ALIEN_PIRATES.
+    // Alien-Station cfg::ALIEN_PIRATES, Schlachtkarte cfg::BATTLE_ALIENS.
     int wantPirates = isServer ? settings.enemyShips
+                      : battle ? cfg::BATTLE_ALIENS
                       : alien  ? cfg::ALIEN_PIRATES
                       : orbit  ? cfg::ORBIT_PIRATES
                                : std::min<int>(cfg::PIRATES_MAX, cfg::PIRATES_BASE + static_cast<int>(totalDelivered / 12000));
@@ -671,8 +727,8 @@ void World::Update(float dt) {
     if (!instance && pirates < wantPirates && pirateSpawnT <= 0.0f) {
         SpawnPirate();
         pirateSpawnT = Rand(9.0f, 18.0f);   // nicht alle auf einmal: ein Pirat alle 9–18 s
-        // Viele Piraten (Schwer): schneller auffüllen (alle 2,7–5,4 s)
-        if (isServer && wantPirates > 8) pirateSpawnT *= 0.3f;
+        // Viele Piraten (Schwer) und Schlachtkarte: schneller auffüllen (alle 2,7–5,4 s)
+        if ((isServer && wantPirates > 8) || battle) pirateSpawnT *= 0.3f;
     }
     minerSpawnT -= dt;
     if (!instance && !orbit && miners < cfg::MINERS_COUNT && minerSpawnT <= 0.0f) {
@@ -791,8 +847,15 @@ void World::UpdateCosmetics(float dt) {
         }
     }
     // Wrack-Alter zwischen zwei Snapshots weiterzählen (der Server schickt es
-    // mit und überschreibt es damit regelmäßig)
-    for (auto& w : wrecks) w.age += dt;
+    // mit und überschreibt es damit regelmäßig). Gezogene Wracks gleiten zum
+    // Stand vom Server (netPos, NetClient).
+    const float glide = 1.0f - expf(-12.0f * dt);
+    for (auto& w : wrecks) {
+        w.age += dt;
+        w.pos = Vector3Lerp(w.pos, w.netPos, glide);
+    }
+    // Combo-Kette zwischen zwei Snapshots weiterzählen (Anzeige oben links)
+    for (auto& ps : players) if (ps.comboN > 0) ps.comboT += dt;
     UpdateParticles(dt);
     UpdateMapAnim(dt);
     for (auto& ps : players) {
@@ -915,10 +978,12 @@ void World::UpdatePlayer(PlayerState& ps, float dt) {
                 return;   // angedockt: Rest dieses Schritts entfällt
             } else if (kind == 6) {
                 CollectPerson(ps, id);
+            } else if (kind == 7) {
+                CouplePod(ps, id);
             } else if (kind == 1 || kind == 2) {
                 if (p.cargo >= p.cargoMax) {
                     SoundAt(Sfx::CargoFull, p.pos, 1.0f, 0.0f, ps.id);
-                    if (!simulation) Notify(ps, "Lager voll! Ab zur Handelsstation.", Color{255, 200, 120, 255});
+                    if (!simulation) Notify(ps, battle ? "Lager voll! Ab zum Trägerschiff." : "Lager voll! Ab zur Handelsstation.", Color{255, 200, 120, 255});
                 } else {
                     StartMining(ps, kind, id);
                 }
@@ -929,16 +994,29 @@ void World::UpdatePlayer(PlayerState& ps, float dt) {
     // --- Abbau-Fortschritt ----------------------------------------------------
     // Der Abbau läuft weiter, solange das Ziel noch existiert, nicht leer ist
     // (ein anderer Spieler oder Händler kann es leeren) und das Schiff in
-    // Reichweite bleibt (mit 1,5 Einheiten Toleranz). Nach MINING_TIME
-    // Sekunden wird auf einen Schlag geladen (FinishMining).
+    // Reichweite bleibt (mit 1,5 Einheiten Toleranz). Nach MiningTime
+    // Sekunden (Sammelmodul im Skilltree) wird auf einen Schlag geladen
+    // (FinishMining). Mit Traktorstrahl hängt ein Wrack hinter dem Schiff
+    // und wird im Flug ausgeschlachtet; die Reichweite ist dann die des
+    // Traktorstrahls.
     // Ship::mining wird jeden Schritt neu bestimmt (nur Server, siehe unten).
     p.mining = false;
     if (ps.mining) {
         Vector3 target{};
         bool valid = false;
+        const float tractor = ps.mineKind == 2 ? TractorRange(ps) : 0.0f;
         if (ps.mineKind == 1) {
             if (Deposit* d = FindDeposit(ps.mineId)) { target = d->pos; valid = d->amount > 0; }
         } else if (Wreck* w = FindWreck(ps.mineId)) {
+            if (tractor > 0.0f && w->amount > 0) {
+                // Hinter das Heck ziehen (weich, damit es nicht springt) und anheben
+                const Vector3 fwd = ForwardFromYaw(p.yaw);
+                const float towY = battle ? cfg::BATTLE_WRECK_Y : cfg::TRACTOR_TOW_Y;   // im All bleibt es auf seiner Höhe
+                const Vector3 tow{p.pos.x - fwd.x * cfg::TRACTOR_TOW_DIST, towY, p.pos.z - fwd.z * cfg::TRACTOR_TOW_DIST};
+                const float k = 1.0f - expf(-4.0f * dt);
+                w->pos = Vector3Lerp(w->pos, tow, k);
+                w->towed = true;
+            }
             target = w->pos;
             valid = w->amount > 0;
         }
@@ -946,7 +1024,7 @@ void World::UpdatePlayer(PlayerState& ps, float dt) {
             ps.mining = false;
             SoundAt(Sfx::MineAbort, p.pos, 1.0f, 0.0f, ps.id);
             if (!simulation) Notify(ps, "Lagerstätte erschöpft", Color{255, 200, 150, 255});
-        } else if (Dist2D(target, p.pos) > cfg::MINING_RANGE + 1.5f) {
+        } else if (Dist2D(target, p.pos) > std::max(cfg::MINING_RANGE, tractor) + 1.5f) {
             ps.mining = false;
             SoundAt(Sfx::MineAbort, p.pos, 1.0f, 0.0f, ps.id);
             if (!simulation) Notify(ps, "Abbau abgebrochen: zu weit entfernt", Color{255, 200, 150, 255});
@@ -971,7 +1049,7 @@ void World::UpdatePlayer(PlayerState& ps, float dt) {
                 pt.glow = true;
                 particles.push_back(pt);
             }
-            if (ps.mineT >= cfg::MINING_TIME) FinishMining(ps);
+            if (ps.mineT >= MiningTime(ps)) FinishMining(ps);
         }
     }
 }
@@ -1036,7 +1114,7 @@ void World::UpdateShipPhysics(Ship& s, float dt, const ShipInput& in) {
     // Tempo begrenzen: vorwärts maxSpeed, rückwärts nur die Hälfte
     float fwdSpeed = Vector3DotProduct(s.vel, fwd);
     float speed = Vector3Length(s.vel);
-    float limit = fwdSpeed >= 0 ? s.maxSpeed : s.maxSpeed * 0.5f;
+    float limit = (fwdSpeed >= 0 ? s.maxSpeed : s.maxSpeed * 0.5f) * s.towSpeed;   // Container schleppen: langsamer
     if (speed > limit) s.vel = Vector3Scale(s.vel, limit / speed);
 
     s.pos = Vector3Add(s.pos, Vector3Scale(s.vel, dt));
@@ -1048,8 +1126,9 @@ void World::UpdateShipPhysics(Ship& s, float dt, const ShipInput& in) {
     s.thrustVisual = Lerp(s.thrustVisual, std::max(0.0f, in.thrust), std::min(1.0f, 8.0f * dt));
 
     // Grenze des Einsatzgebiets: am Rand anhalten, nur die Bewegung nach
-    // außen wird gestrichen (am Rand entlangfliegen geht weiter)
-    const float lim = cfg::WORLD_HALF;
+    // außen wird gestrichen (am Rand entlangfliegen geht weiter).
+    // fieldHalf: Schlachtkarte größer (BATTLE_HALF), sonst WORLD_HALF.
+    const float lim = fieldHalf;
     if (s.pos.x < -lim) { s.pos.x = -lim; s.vel.x = std::max(0.0f, s.vel.x); }
     if (s.pos.x > lim) { s.pos.x = lim; s.vel.x = std::min(0.0f, s.vel.x); }
     if (s.pos.z < -lim) { s.pos.z = -lim; s.vel.z = std::max(0.0f, s.vel.z); }
@@ -1087,7 +1166,7 @@ int World::CountStations(StationType type) const {
 // (zusätzlich als Rückgabewert kind). Vorrang: Station (DOCK_RANGE) vor
 // eigener Person (Mission) vor Wrack vor Lagerstätte (je die nächste in
 // MINING_RANGE). Eine Person neben einem Kristall wird also zuerst
-// eingesammelt. Lagerstätten nur, wenn dieser Spieler sie schon entdeckt
+// eingesammelt. Container der Container-Mission (kind 7) kommen nach den Personen. Lagerstätten nur, wenn dieser Spieler sie schon entdeckt
 // hat; Wracks sieht man immer.
 // Das HUD zeigt mit derselben Funktion den passenden Hinweis ("[F] Andocken").
 int World::InteractTarget(const PlayerState& ps, int* kind, int* id) const {
@@ -1109,6 +1188,14 @@ int World::InteractTarget(const PlayerState& ps, int* kind, int* id) const {
         if (pe.owner == ps.id && d <= best) { best = d; *kind = 6; *id = pe.id; }
     }
     if (*kind == 6) return 6;
+    // Container der eigenen Mission ankoppeln (Traktor-Kupplung, Reichweite
+    // wie der Traktorstrahl)
+    best = std::max(cfg::MINING_RANGE, TractorRange(ps));
+    for (const auto& pod : pods) {
+        float d = Dist2D(pod.pos, p.pos);
+        if (pod.owner == ps.id && !pod.towed && d <= best) { best = d; *kind = 7; *id = pod.id; }
+    }
+    if (*kind == 7) return 7;
     best = cfg::MINING_RANGE;
     for (const auto& w : wrecks) {
         float d = Dist2D(w.pos, p.pos);
@@ -1120,6 +1207,14 @@ int World::InteractTarget(const PlayerState& ps, int* kind, int* id) const {
         float dist = Dist2D(d.pos, p.pos);
         if (RevealedFor(d, ps) && dist <= best && d.amount > 0 && d.sample != Sample::Yellow) { best = dist; *kind = 1; *id = d.id; }
     }
+    if (*kind == 1) return 1;
+    // Traktorstrahl (Skilltree): Wracks auch weiter weg, aber erst nach
+    // allem, was direkt neben dem Schiff liegt
+    best = TractorRange(ps);
+    for (const auto& w : wrecks) {
+        float d = Dist2D(w.pos, p.pos);
+        if (d <= best && w.amount > 0) { best = d; *kind = 2; *id = w.id; }
+    }
     return *kind;
 }
 
@@ -1129,7 +1224,8 @@ void World::StartMining(PlayerState& ps, int kind, int id) {
     ps.mineId = id;
     ps.mineT = 0.0f;
     if (const Ship* p = PlayerShip(ps)) SoundAt(Sfx::MineStart, p->pos, 1.0f, 0.0f, ps.id);
-    if (!simulation) Notify(ps, kind == 2 ? "Wrack wird ausgeschlachtet ..." : "Abbau gestartet ...",
+    if (!simulation) Notify(ps, kind != 2 ? "Abbau gestartet ..." : TractorRange(ps) > 0.0f ? "Traktorstrahl: Wrack wird mitgezogen ..."
+                                                                                           : "Wrack wird ausgeschlachtet ...",
                             Color{150, 255, 200, 255});
 }
 
@@ -1155,7 +1251,7 @@ void World::FinishMining(PlayerState& ps) {
     if (p.cargo >= p.cargoMax) SoundAt(Sfx::CargoFull, p.pos, 1.0f, 0.45f, ps.id);
     if (!simulation) {
         Notify(ps, Fmt("+%d Ressourcen geladen", take), Color{120, 255, 190, 255});
-        if (p.cargo >= p.cargoMax) Notify(ps, "Lager voll! Ab zur Handelsstation.", Color{255, 200, 120, 255});
+        if (p.cargo >= p.cargoMax) Notify(ps, battle ? "Lager voll! Ab zum Trägerschiff." : "Lager voll! Ab zur Handelsstation.", Color{255, 200, 120, 255});
     }
     SpawnSparks(p.pos, Color{120, 255, 190, 255}, 14);
 }
@@ -1235,6 +1331,16 @@ void World::Dock(PlayerState& ps, int station) {
             outcomeT = 0.0f;
             SoundAt(Sfx::Victory, p.pos, 1.0f, 1.3f, ps.id);
         }
+    }
+    // Schlachtkarte: Trümmer aus dem Laderaum an beiden Trägerschiffen verkaufen
+    if (battle && p.cargo > 0) {
+        const int sale = p.cargo;
+        p.cargo = 0;
+        ps.balance += sale;
+        ps.delivered += sale;
+        ps.lastSale = sale;
+        SoundAt(Sfx::Sale, p.pos, 1.0f, 0.35f, ps.id);
+        if (!simulation) Notify(ps, Fmt("Trümmer verkauft: +%d Punkte", sale), Color{255, 210, 130, 255});
     }
     // Weltraumkarte: Rettungskapseln an einem der Trägerschiffe (Werft oder
     // Raumschiffsverkäufer) abliefern
@@ -1346,6 +1452,70 @@ void World::ApplyUpgrades(PlayerState& ps, bool refill) {
 
 float World::ScannerRadius(const PlayerState& ps) const {
     return ShipScanner(settings.Ship(ps.shipType));
+}
+
+// ===========================================================================
+// Skilltree (Werft). Die Stufen gehören dem Piloten (PlayerState::skills),
+// nicht dem Schiff; Preise und Wirkung stehen in Config.hpp (SKILL_*).
+// ===========================================================================
+bool World::SkillReady(const PlayerState& ps, int skill) const {
+    if (!ps.skillTree || skill < 0 || skill >= cfg::SK_COUNT) return false;
+    const int need = cfg::SKILL_NEEDS[skill];
+    return need < 0 || ps.skills[need] > 0;
+}
+
+int World::SkillCost(const PlayerState& ps, int skill) const {
+    if (skill < 0 || skill >= cfg::SK_COUNT || ps.skills[skill] >= cfg::SKILL_MAX[skill]) return -1;
+    return cfg::SKILL_COST[skill];
+}
+
+bool World::UnlockSkillTree(PlayerState& ps) {
+    if (ps.skillTree || ps.balance < cfg::SKILLTREE_COST) return false;
+    ps.balance -= cfg::SKILLTREE_COST;
+    ps.skillTree = true;
+    if (const Ship* p = PlayerShip(ps)) SoundAt(Sfx::Upgrade, p->pos, 1.0f, 0.0f, ps.id);
+    if (!simulation) Notify(ps, "Skilltree freigeschaltet!", Color{110, 240, 170, 255});
+    return true;
+}
+
+bool World::BuySkill(PlayerState& ps, int skill) {
+    const int cost = SkillCost(ps, skill);
+    if (cost < 0 || !SkillReady(ps, skill) || ps.balance < cost) return false;
+    ps.balance -= cost;
+    ps.skills[skill]++;
+    if (const Ship* p = PlayerShip(ps)) SoundAt(Sfx::Upgrade, p->pos, 1.0f, 0.0f, ps.id);
+    if (!simulation) {
+        Notify(ps, cfg::SKILL_MAX[skill] == 1 ? Fmt("%s freigeschaltet!", cfg::SKILL_NAMES[skill])
+                                              : Fmt("%s auf Stufe %d verbessert!", cfg::SKILL_NAMES[skill], ps.skills[skill]),
+               Color{110, 240, 170, 255});
+    }
+    return true;
+}
+
+float World::MiningTime(const PlayerState& ps) const {
+    const int lvl = std::clamp(ps.skills[cfg::SK_COLLECT], 0, cfg::SKILL_MAX[cfg::SK_COLLECT]);
+    return cfg::MINING_TIME * (1.0f - cfg::SKILL_COLLECT_STEP * static_cast<float>(lvl));
+}
+
+float World::TractorRange(const PlayerState& ps) const {
+    if (ps.skills[cfg::SK_TRACTOR] <= 0) return 0.0f;
+    const int lvl = std::clamp(ps.skills[cfg::SK_TRACTOR_RANGE], 0, cfg::SKILL_MAX[cfg::SK_TRACTOR_RANGE]);
+    return cfg::TRACTOR_RANGE * (1.0f + cfg::TRACTOR_RANGE_STEP * static_cast<float>(lvl));
+}
+
+// Faktor des NÄCHSTEN Abschusses gilt erst nach ComboKill: Der erste
+// Abschuss einer Kette zählt x1, der zweite x1,25 usw. bis zum Höchstwert.
+float World::ComboFactor(const PlayerState& ps) const {
+    const int lvl = std::clamp(ps.skills[cfg::SK_COMBO], 0, cfg::SKILL_MAX[cfg::SK_COMBO]);
+    if (lvl <= 0 || ps.comboN <= 1) return 1.0f;
+    const float maxF = cfg::COMBO_MAX_BASE + cfg::COMBO_MAX_STEP * static_cast<float>(lvl - 1);
+    return std::min(maxF, 1.0f + cfg::COMBO_STEP * static_cast<float>(ps.comboN - 1));
+}
+
+void World::ComboKill(PlayerState& ps) {
+    if (ps.skills[cfg::SK_COMBO] <= 0) return;
+    ps.comboN = (ps.comboN > 0 && ps.comboT <= cfg::COMBO_WINDOW) ? ps.comboN + 1 : 1;
+    ps.comboT = 0.0f;
 }
 
 // ===========================================================================
@@ -1472,12 +1642,20 @@ bool NearAnyStation(const std::vector<Station>& stations, Vector3 p, float r) {
     return false;
 }
 
-// Punkt auf der Karte halten (mit Abstand zum Rand)
-Vector3 ClampToMap(Vector3 p, float margin) {
-    const float lim = cfg::WORLD_HALF - margin;
+// Punkt auf der Karte halten (mit Abstand zum Rand; half = halbe Kantenlänge)
+Vector3 ClampToMap(Vector3 p, float margin, float half = cfg::WORLD_HALF) {
+    const float lim = half - margin;
     return {Clamp(p.x, -lim, lim), 0.0f, Clamp(p.z, -lim, lim)};
 }
 } // namespace
+
+bool World::MissionOnMap(int type) const {
+    if (type < 0 || type >= cfg::MISSION_TYPE_COUNT) return false;
+    const MissionType t = static_cast<MissionType>(type);
+    if (t == MissionType::Container && isServer) return false;   // Container gibt es vorerst nur im Einzelspieler
+    if (battle) return t == MissionType::Capsules || t == MissionType::Container;
+    return cfg::MISSIONS[type].orbit == orbit;
+}
 
 int World::MissionSlots() const {
     if (simulation) return 0;   // Autopilot und Menü-Hintergrund spielen keine Missionen
@@ -1506,12 +1684,17 @@ void World::Cue(PlayerState& ps, MissionType t, int phase) {
 // angenommen wurde).
 bool World::AcceptMission(PlayerState& ps, int type) {
     const Ship* sp = PlayerShip(ps);
-    if (!sp || ps.mission >= 0 || type < 0 || type >= cfg::MISSION_TYPE_COUNT || cfg::MISSIONS[type].orbit != orbit) return false;
+    if (!sp || ps.mission >= 0 || !MissionOnMap(type)) return false;
     // Asteroiden und Versorgungsfrachter brauchen die Raumstation (nach einer
     // Explosion kommt bald eine neue)
     const MissionType mt = static_cast<MissionType>(type);
     if ((mt == MissionType::Asteroids || mt == MissionType::Supply) && spaceStations.empty()) {
         Notify(ps, "Ohne Raumstation geht das nicht. Warte auf die neue Station.", Color{255, 140, 110, 255});
+        return false;
+    }
+    // Container kapern braucht die Traktor-Kupplung (Skilltree)
+    if (mt == MissionType::Container && ps.skills[cfg::SK_COUPLING] <= 0) {
+        Notify(ps, "Dafür brauchst du die Traktor-Kupplung (Werft, Reiter Ressourcen).", Color{255, 140, 110, 255});
         return false;
     }
     // Position merken: push_back in ships (unten) kann sp ungültig machen.
@@ -1540,7 +1723,7 @@ bool World::AcceptMission(PlayerState& ps, int type) {
                 pe.id = nextMissionId++;
                 pe.mission = m.id;
                 pe.owner = ps.id;
-                pe.pos = ClampToMap({c.x + Rand(-40, 40), 0.0f, c.z + Rand(-40, 40)}, 10.0f);
+                pe.pos = ClampToMap({c.x + Rand(-40, 40), 0.0f, c.z + Rand(-40, 40)}, 10.0f, fieldHalf);
                 pe.yaw = Rand(0, 2 * PI);
                 pe.model = capsule ? (i % 2 == 0 ? mdl.capsuleA : mdl.capsuleB) : (i % 2 == 0 ? mdl.astronautA : mdl.astronautB);
                 persons.push_back(pe);
@@ -1620,6 +1803,10 @@ bool World::AcceptMission(PlayerState& ps, int type) {
             }
             break;
         }
+        case MissionType::Container:
+            m.goal = 1;
+            StartContainerMission(m, shipPos);
+            break;
     }
     Notify(ps, Fmt("Mission angenommen: %s", cfg::MISSIONS[type].name), Color{255, 230, 120, 255});
     Cue(ps, m.type, 0);
@@ -1658,6 +1845,7 @@ void World::EndMission(Mission& m, bool success, bool notify) {
     }
     persons.erase(std::remove_if(persons.begin(), persons.end(), [&](const Person& pe) { return pe.mission == id; }),
                   persons.end());
+    pods.erase(std::remove_if(pods.begin(), pods.end(), [&](const CargoPod& pod) { return pod.mission == id; }), pods.end());
     for (Asteroid& a : asteroids) {
         if (a.mission != id) continue;
         a.mission = -1;
@@ -1666,6 +1854,7 @@ void World::EndMission(Mission& m, bool success, bool notify) {
     if (PlayerState* ps = FindPlayer(m.owner)) {
         ps->mission = -1;
         ps->markers.clear();
+        if (Ship* own = PlayerShip(*ps)) own->towSpeed = 1.0f;   // Container abgekoppelt
         if (success) {
             Cue(*ps, type, 1);
             if (const Ship* p = PlayerShip(*ps)) SoundAt(Sfx::Sale, p->pos, 1.0f, 0.2f, ps->id);
@@ -1722,6 +1911,8 @@ void World::MissionShipDown(const Ship& s) {
         ++m->progress;
         if (ps && m->progress < m->goal)
             Notify(*ps, Fmt("Missionspirat abgeschossen (%d/%d)", m->progress, m->goal), Color{255, 210, 130, 255});
+    } else if (m->type == MissionType::Container && s.kind == ShipKind::Freighter) {
+        ContainerDrop(s);
     } else if (s.kind == ShipKind::Convoy && ps) {
         Notify(*ps, m->type == MissionType::Supply ? "Ein Versorgungsfrachter wurde zerstört!" : "Ein Frachter des Konvois wurde zerstört!",
                Color{255, 140, 110, 255});
@@ -1776,12 +1967,12 @@ void World::UpdateMissions(float dt) {
         if (missions[i].owner < 0) missions.erase(missions.begin() + i);
     missionSpawnT = std::max(-1.0f, missionSpawnT - dt);
     while (static_cast<int>(missions.size()) < slots && missionSpawnT <= 0.0f) {
-        // nur Arten dieser Karte (Mond bzw. Weltraumkarte, cfg::MissionDef::orbit)
+        // nur Arten dieser Karte (MissionOnMap)
         int count[cfg::MISSION_TYPE_COUNT] = {};
         for (const auto& m : missions) ++count[static_cast<int>(m.type)];
         int type = -1;
         for (int t = 0; t < cfg::MISSION_TYPE_COUNT; ++t)
-            if (cfg::MISSIONS[t].orbit == orbit && (type < 0 || count[t] < count[type])) type = t;
+            if (MissionOnMap(t) && (type < 0 || count[t] < count[type])) type = t;
         if (type < 0) break;
         Mission m;
         m.id = nextMissionId++;
@@ -1883,6 +2074,9 @@ void World::UpdateMissions(float dt) {
                 }
                 break;
             }
+            case MissionType::Container:
+                UpdateContainerMission(m, *ps, dt, ended);   // Battle.cpp
+                break;
         }
     }
     for (const auto& [id, success] : ended)
@@ -1899,7 +2093,7 @@ void World::UpdateMissions(float dt) {
 // der Schiffsgeschwindigkeit.
 void World::FireBullet(Ship& s) {
     // Tarnschiff (Alien-Station): Wer schießt, ist kurz zu sehen
-    if (alien && s.kind == ShipKind::Elite) s.decloakT = cfg::ALIEN_DECLOAK_TIME;
+    if ((alien || battle) && s.kind == ShipKind::Elite) s.decloakT = cfg::ALIEN_DECLOAK_TIME;
     Vector3 fwd = ForwardFromYaw(s.yaw);
     float spread = s.kind == ShipKind::Player ? 0.0f : Rand(-0.045f, 0.045f);
     Vector3 side{fwd.z, 0.0f, -fwd.x};
@@ -2076,6 +2270,8 @@ void World::UpdateBullets(float dt) {
                 break;
             }
         }
+        // Schlachtkarte: Großkampfschiffe (Schwachstellen, Rumpf; Battle.cpp)
+        if (b.life > 0.0f && battle && HitCapital(b)) continue;
         // Weltraumkarte: Geschosse der Spieler treffen auch Asteroiden (in x/z)
         if (b.life <= 0.0f || b.faction != Faction::Player || b.ownerId < 0) continue;
         for (Asteroid& a : asteroids) {
@@ -2122,7 +2318,7 @@ void World::DamageShip(Ship& s, float dmg, int attackerId, Faction attacker, int
     }
     // Alien-Schiffe: Jeder Treffer hält die Erholung auf und macht ein
     // Tarnschiff kurz sichtbar (AlienStation.cpp)
-    if (alien && s.faction == Faction::Pirate) {
+    if ((alien || battle) && s.faction == Faction::Pirate) {
         s.calmT = 0.0f;
         if (s.kind == ShipKind::Elite) s.decloakT = std::max(s.decloakT, cfg::ALIEN_DECLOAK_HIT);
     }
@@ -2147,7 +2343,8 @@ void World::DamageShip(Ship& s, float dmg, int attackerId, Faction attacker, int
             s.aiTimer = 8.0f;
             s.mining = false;
         }
-    } else if (s.faction == Faction::Pirate && attackerId >= 0) {
+    } else if ((s.faction == Faction::Pirate || s.kind == ShipKind::Ally) && attackerId >= 0) {
+        // Piraten und verbündete Jäger (Schlachtkarte) greifen den Schützen an
         s.ai = AiState::Attack;
         s.targetShip = attackerId;
         s.aggroT = 10.0f;
@@ -2187,9 +2384,10 @@ void World::DamageShip(Ship& s, float dmg, int attackerId, Faction attacker, int
             }
         } else if (attacker == Faction::Player && attackerId >= 0 && attackerPlayer) {
             ++attackerPlayer->kills;
+            ComboKill(*attackerPlayer);
             // Weltraumkarte: Punkte gleich aufs Konto statt eines Wracks
             if (orbit) {
-                if (s.faction == Faction::Pirate && s.kind != ShipKind::Boss) OrbitBounty(*attackerPlayer, s);
+                if (s.faction == Faction::Pirate && s.kind != ShipKind::Boss && s.kind != ShipKind::Freighter) OrbitBounty(*attackerPlayer, s);
             } else if (!simulation) {
                 Notify(*attackerPlayer, s.faction == Faction::Pirate ? "Pirat abgeschossen! Wrack kann abgebaut werden."
                                                                      : "Händler abgeschossen. Wrack kann abgebaut werden.",

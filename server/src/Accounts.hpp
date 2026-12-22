@@ -116,6 +116,9 @@ struct PlayerProgress {
     int orbit = 0;
     bool orbitGoal = false;   // im All schon einmal 100.000: Kartenwechsel frei (PlayerState::orbitGoal)
     bool alienGoal = false;   // Alien-Station schon einmal besiegt (PlayerState::alienGoal)
+    // Skilltree des Piloten (PlayerState::skillTree/skills)
+    bool skillTree = false;
+    int skills[cfg::SK_COUNT] = {0, 0, 0, 0, 0};   // Stufen 0..cfg::SKILL_MAX
 };
 
 struct Account {

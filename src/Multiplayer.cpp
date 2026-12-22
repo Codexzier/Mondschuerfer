@@ -1391,6 +1391,8 @@ void MultiplayerScreen::DrawPlaying() {
         if (req.toTeam) ChooseRole(1);   // an der Handelsstation: ins Command Center
         if (req.repair) net_.SendDockAction(net::DockActionType::Repair);
         if (req.buy >= 0) net_.SendDockAction(net::DockActionType::BuyUpgrade, req.buy);
+        if (req.unlockSkills) net_.SendDockAction(net::DockActionType::UnlockSkills, 0);
+        if (req.buySkill >= 0) net_.SendDockAction(net::DockActionType::BuySkill, static_cast<uint8_t>(req.buySkill));
         // BuyShip: Schiffstyp, Bit 7 = in Zahlung geben (siehe DockActionMsg)
         if (req.buyShip >= 0)
             net_.SendDockAction(net::DockActionType::BuyShip, static_cast<uint8_t>(req.buyShip | (req.tradeIn ? 0x80 : 0)));

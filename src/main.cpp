@@ -456,6 +456,23 @@ private:
         dockFrames_ = 0;
     }
 
+    // Alien-Station zum ersten Mal besiegt, "Weiter zur Schlachtkarte": die
+    // vierte Karte der Piloten (World::NewBattle), sonst wie EnterOrbit.
+    // keepBalance: Kartenwechsel am Trägerschiff (Reiter "Karte").
+    void EnterBattle(bool keepBalance = false) {
+        auto next = std::make_unique<World>();
+        next->NewBattle(static_cast<unsigned int>(std::time(nullptr)), world_.totalDelivered);
+        next->CarryPilot(next->Me(), world_.Me(), keepBalance);
+        next->mapFile = world_.mapFile;
+        world_ = std::move(*next);
+        SaveGame(world_);
+        controls_.Reset();
+        screen_ = Screen::Playing;
+        camTarget_ = world_.Player().pos;
+        endHandled_ = false;
+        dockFrames_ = 0;
+    }
+
     // Kartenwechsel am Trägerschiff (Reiter "Karte"): zurück auf den Mond, mit
     // der Karte von vor dem Sprung ins All. Lagerstätten und Gegner entstehen
     // neu; Kontostand, Aufrüstungen, Schiffe, Leben und Statistik bleiben.
@@ -753,6 +770,7 @@ private:
             // Tastatur, Maus und Controller. Scanner und Interagieren kommen
             // getrennt (FlightInput); der Einzelspieler gibt sie als
             // scanToggle/interact in dieselbe ShipInput.
+            controls_.fieldHalf = world_.fieldHalf;   // Mausziel bis zum Rand (Schlachtkarte größer)
             FlightInput fi = controls_.Read(world_.Player(), cam_, dt);
             // Rechter Stick: Zoom wie das Mausrad (0,08 je Raste, siehe Frame).
             // Nur bei einer Änderung rechnen – ohne Controller bleibt zoom_
@@ -1129,7 +1147,8 @@ private:
         if (world_.outcome == Outcome::Won) {
             DrawHud(world_, cam_, false);
             if (DrawVictory(world_, true)) {
-                if (world_.orbit) EnterAlien();   // Ziel im All: weiter zur Alien-Station
+                if (world_.alien) EnterBattle(true);   // Alien-Station besiegt: weiter zur Schlachtkarte
+                else if (world_.orbit) EnterAlien();   // Ziel im All: weiter zur Alien-Station
                 else EnterOrbit();
             }
             return;
@@ -1149,6 +1168,8 @@ private:
             DockRequest req = DrawDockPanel(world_, dockFrames_ > 1, true);
             if (req.repair) world_.Repair();
             if (req.buy >= 0) world_.BuyUpgrade(req.buy);
+            if (req.unlockSkills) world_.UnlockSkillTree(world_.Me());
+            if (req.buySkill >= 0) world_.BuySkill(world_.Me(), req.buySkill);
             if (req.buyShip >= 0) world_.BuyShip(req.buyShip, req.tradeIn);
             if (req.switchShip >= 0) world_.SwitchShip(req.switchShip);
             if (req.acceptMission >= 0) world_.AcceptMission(req.acceptMission);
@@ -1162,13 +1183,14 @@ private:
                 world_.SetRole(world_.Me(), PlayerRole::Trooper);
                 OpenCommand();
             }
-            // Reiter "Karte": Mond, Weltraumkarte oder Alien-Station (ersetzt
-            // die Welt, daher zuletzt)
+            // Reiter "Karte": Mond, Weltraumkarte, Alien-Station oder
+            // Schlachtkarte (ersetzt die Welt, daher zuletzt)
             else if (req.switchMap >= 0 && world_.CanSwitchMap(world_.Me(), req.switchMap)) {
                 g_audio.Play(Sfx::UiConfirm);
                 if (req.switchMap == 0) EnterMoon();
                 else if (req.switchMap == 1) EnterOrbit(true);
-                else EnterAlien(true);
+                else if (req.switchMap == 2) EnterAlien(true);
+                else EnterBattle(true);
             }
         }
     }

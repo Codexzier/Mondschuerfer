@@ -229,10 +229,12 @@ float WrapAngle(float a) {
 Faction FactionOf(ShipKind k) {
     switch (k) {
         case ShipKind::Player:
-        case ShipKind::Convoy: return Faction::Player;
+        case ShipKind::Convoy:
+        case ShipKind::Ally: return Faction::Player;
         case ShipKind::Pirate:
         case ShipKind::Elite:
-        case ShipKind::Boss: return Faction::Pirate;
+        case ShipKind::Boss:
+        case ShipKind::Freighter: return Faction::Pirate;
         case ShipKind::Miner: return Faction::Neutral;
     }
     return Faction::Neutral;
@@ -1220,13 +1222,19 @@ void NetClient::Impl::HandleSnapshot(net::SnapshotMsg& m) {
     bullets = m.bullets;
     bulletsAt = Now();
 
-    // Wracks: einfach den neuesten Stand übernehmen (sie bewegen sich nicht)
-    world.wrecks.clear();
+    // Wracks: den neuesten Stand übernehmen. Meist liegen sie still; zieht
+    // ein Traktorstrahl eins, gleitet die gezeigte Lage zum Serverstand
+    // (netPos, World::UpdateCosmetics), statt bei jedem Snapshot zu springen.
+    std::vector<Wreck> old;
+    old.swap(world.wrecks);
     world.wrecks.reserve(m.wrecks.size());
     for (const net::SnapWreck& k : m.wrecks) {
         Wreck w;
         w.id = static_cast<int>(k.id);
-        w.pos = Vector3{k.x, 0.15f, k.z};   // Höhe wie beim Server (World::Update, Absturz)
+        w.netPos = Vector3{k.x, k.y, k.z};
+        w.pos = w.netPos;
+        for (const Wreck& o : old)
+            if (o.id == w.id && Vector3Distance(o.pos, w.netPos) < 12.0f) w.pos = o.pos;
         w.yaw = k.yaw;
         w.tilt = k.tilt;
         w.model = net::ShipModel(models, k.variant);
@@ -1306,6 +1314,10 @@ void NetClient::Impl::ApplyMe(const net::SnapMe& me) {
     ps.mining = me.mining;
     ps.orbitGoal = me.orbitGoal;
     ps.alienGoal = me.alienGoal;
+    ps.skillTree = me.skillTree;
+    for (int k = 0; k < cfg::SK_COUNT; ++k) ps.skills[k] = std::min<int>(me.skills[k], cfg::SKILL_MAX[k]);
+    ps.comboN = me.comboN;
+    ps.comboT = me.comboT;
     ps.mineKind = me.mineKind;
     ps.mineId = me.mineId;
     ps.mineT = me.mineT;
@@ -1787,7 +1799,7 @@ void NetClient::Impl::UpdateOwnDisplay(float dt) {
     // Zeiten zwischen zwei Snapshots weiterlaufen lassen (Anzeige im HUD);
     // der nächste Snapshot setzt die genauen Werte.
     if (ps.scanOn) ps.scanPulse = std::fmod(ps.scanPulse + dt, cfg::SCANNER_PULSE_TIME);
-    if (ps.mining) ps.mineT = std::min(cfg::MINING_TIME, ps.mineT + dt);
+    if (ps.mining) ps.mineT = std::min(world.MiningTime(ps), ps.mineT + dt);
     if (ownShipActive && !pred.crashing) {
         ps.playTime += dt;
         ps.roundTime += dt;

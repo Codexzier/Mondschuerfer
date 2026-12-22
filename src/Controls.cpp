@@ -262,7 +262,7 @@ FlightInput PilotControls::Read(const Ship& ship, const Camera3D& cam, float dt)
         // also einfach ein kurzes Halten.
         Vector3 ground;
         if (holding_ && RayToGround(GetScreenToWorldRay(m, cam), &ground))
-            target_.Set(ClampToMap(ground, cfg::WORLD_HALF, 1.0f));
+            target_.Set(ClampToMap(ground, fieldHalf, 1.0f));
         if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && target_.active) {
             target_.Clear();
             holding_ = false;

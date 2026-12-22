@@ -173,6 +173,27 @@ void World::UpdateAi(Ship& s, float dt) {
         UpdateConvoy(s, dt);
         return;
     }
+    if (s.kind == ShipKind::Ally) {
+        UpdateAlly(s, dt);   // verbündeter Jäger der Schlachtkarte
+        return;
+    }
+    if (s.kind == ShipKind::Freighter) {
+        // Alien-Frachter (Container-Mission): kreuzt langsam umher, ohne
+        // Waffen und ohne Flucht; neuer Wegpunkt bis 80 m weiter, mit
+        // Abstand zum Rand und zu den Schutzzonen
+        if (s.aiTimer <= 0.0f || Dist2D(s.pos, s.waypoint) < 6.0f) {
+            const float lim = fieldHalf - 30.0f;
+            Vector3 p = s.pos;
+            for (int i = 0; i < 20; ++i) {
+                p = {Clamp(s.pos.x + Rand(-80, 80), -lim, lim), 0, Clamp(s.pos.z + Rand(-80, 80), -lim, lim)};
+                if (!InsideSafeZone(*this, p, 40.0f)) break;
+            }
+            s.waypoint = p;
+            s.aiTimer = Rand(12.0f, 20.0f);
+        }
+        UpdateShipPhysics(s, dt, SteerTo(s, s.waypoint, 4.0f, 1.0f));
+        return;
+    }
     if (s.faction == Faction::Pirate) {
         // ---------------- Pirat -------------------------------------------
         // Zielwahl nur alle 0,35 s ("Nachdenken"): Das wirkt wie eine
@@ -240,13 +261,27 @@ void World::UpdateAi(Ship& s, float dt) {
         // möglichst außerhalb der Schutzzonen (+12 Sicherheitsabstand; nach
         // 20 vergeblichen Versuchen wird der letzte genommen).
         // Gekreuzt wird mit 60 % Schub – im Angriff sind Piraten schneller.
+        // Begleitschutz der Container-Mission: bleibt in der Nähe seines
+        // Frachters (neuer Wegpunkt alle 2–4 s). Schlachtkarte: Die Aliens
+        // ziehen von ihren Großkampfschiffen an die Front.
         if (s.ai != AiState::Attack) {
-            if (s.aiTimer <= 0.0f || Dist2D(s.pos, s.waypoint) < 5.0f) {
+            const Ship* escorted = nullptr;
+            if (s.mission >= 0)
+                for (const auto& o : ships)
+                    if (o.kind == ShipKind::Freighter && o.mission == s.mission && !o.dead && !o.crashing) escorted = &o;
+            if (escorted && (s.aiTimer <= 0.0f || Dist2D(s.pos, s.waypoint) < 5.0f)) {
+                s.waypoint = {escorted->pos.x + Rand(-14, 14), 0, escorted->pos.z + Rand(-14, 14)};
+                s.aiTimer = Rand(2.0f, 4.0f);
+            } else if (s.aiTimer <= 0.0f || Dist2D(s.pos, s.waypoint) < 5.0f) {
                 Vector3 p = s.pos;
+                const float lim = fieldHalf - 10.0f;
                 for (int i = 0; i < 20; ++i) {
-                    p = {s.pos.x + Rand(-60, 60), 0, s.pos.z + Rand(-60, 60)};
-                    p.x = Clamp(p.x, -cfg::WORLD_HALF + 10, cfg::WORLD_HALF - 10);
-                    p.z = Clamp(p.z, -cfg::WORLD_HALF + 10, cfg::WORLD_HALF - 10);
+                    if (battle)
+                        p = {Rand(-lim + 40, lim - 40), 0, Rand(-cfg::BATTLE_FRONT_Z, cfg::BATTLE_FRONT_Z)};
+                    else
+                        p = {s.pos.x + Rand(-60, 60), 0, s.pos.z + Rand(-60, 60)};
+                    p.x = Clamp(p.x, -lim, lim);
+                    p.z = Clamp(p.z, -lim, lim);
                     if (!InsideSafeZone(*this, p, 12.0f)) break;
                 }
                 s.waypoint = p;
@@ -411,6 +446,58 @@ void World::UpdateAi(Ship& s, float dt) {
 
     // Schießen nur, wenn die Waffe nachgeladen ist; fireInterval hängt von
     // der Schiffsart ab (World::MakeShip).
+    if (fire && s.fireCd <= 0.0f) {
+        FireBullet(s);
+        s.fireCd = s.fireInterval;
+    }
+    UpdateShipPhysics(s, dt, in);
+}
+
+// ===========================================================================
+// Verbündete Jäger (Schlachtkarte, Battle.cpp)
+//
+// Greifen den nächsten sichtbaren Alien in cfg::BATTLE_ALLY_AGGRO an
+// (getarnte sehen sie nicht), sonst kreuzen sie an der Front. Wer sie
+// trifft, wird bis 90 m weit verfolgt. Ihre Geschosse treffen nur Aliens.
+// ===========================================================================
+void World::UpdateAlly(Ship& s, float dt) {
+    ShipInput in;
+    bool fire = false;
+    if (s.thinkT <= 0.0f) {
+        s.thinkT = 0.35f;
+        const Ship* best = nullptr;
+        float bestD = 1e9f;
+        for (const auto& o : ships) {
+            if (o.dead || o.crashing || o.hidden || o.faction != Faction::Pirate || Cloaked(o)) continue;
+            const float d = Dist2D(o.pos, s.pos);
+            const float range = s.aggroT > 0.0f && o.id == s.targetShip ? 90.0f : cfg::BATTLE_ALLY_AGGRO;
+            if (d <= range && d < bestD) { bestD = d; best = &o; }
+        }
+        if (best) {
+            s.ai = AiState::Attack;
+            s.targetShip = best->id;
+        } else if (s.ai == AiState::Attack) {
+            s.ai = AiState::Wander;
+            s.aiTimer = 0.0f;
+        }
+    }
+    if (s.ai == AiState::Attack) {
+        const Ship* t = FindShip(s.targetShip);
+        if (!t || t->crashing || t->hidden || Cloaked(*t)) {
+            s.ai = AiState::Wander;
+            s.aiTimer = 0.0f;
+        } else {
+            in = Dogfight(*this, s, *t, dt, fire);
+        }
+    }
+    if (s.ai != AiState::Attack) {
+        if (s.aiTimer <= 0.0f || Dist2D(s.pos, s.waypoint) < 5.0f) {
+            const float lim = fieldHalf - 50.0f;
+            s.waypoint = {Rand(-lim, lim), 0, Rand(-cfg::BATTLE_FRONT_Z, cfg::BATTLE_FRONT_Z)};
+            s.aiTimer = Rand(8.0f, 16.0f);
+        }
+        in = SteerTo(s, s.waypoint, 3.0f, 0.7f);
+    }
     if (fire && s.fireCd <= 0.0f) {
         FireBullet(s);
         s.fireCd = s.fireInterval;

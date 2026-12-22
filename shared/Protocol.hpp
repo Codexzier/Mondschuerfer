@@ -98,7 +98,11 @@ namespace net {
 //             dort (SnapMe::cue: neue Nummern ab cfg::CUE_NEWSTART).
 // Version 22: eigener Chat im Command Center (ChatMsg/ChatLineMsg::channel).
 // Version 23: Seitlich fliegen (InputRecord::strafe auch im Schiff).
-constexpr uint16_t PROTOCOL_VERSION = 23;
+// Version 24: Skilltree in der Werft (DockAction UnlockSkills/BuySkill, SnapMe::skillTree/
+//             skills/comboN/comboT), Traktorstrahl (SnapWreck::y: gezogene Wracks schweben).
+//             Missionsart Container (MissionType 6), daher verschieben sich die
+//             allgemeinen Funksprüche (cfg::CUE_NEWSTART).
+constexpr uint16_t PROTOCOL_VERSION = 24;
 constexpr uint16_t DEFAULT_PORT = 7777;
 
 constexpr int TICK_RATE = 30;                    // Simulationsschritte pro Sekunde (Server und Vorhersage)
@@ -311,8 +315,10 @@ struct InputMsg {
 };
 
 // SwitchMap: Reiter "Karte", Wechsel zur Zielkarte param (0 Mond, 1 Weltraumkarte,
-// 2 Alien-Station; World::CanSwitchMap)
-enum class DockActionType : uint8_t { Undock = 0, Repair = 1, BuyUpgrade = 2, BuyShip = 3, SwitchShip = 4, AcceptMission = 5, SwitchMap = 6 };
+// 2 Alien-Station; World::CanSwitchMap). UnlockSkills: Skilltree freischalten
+// (Werft), BuySkill: nächste Stufe der Fähigkeit param (cfg::Skill).
+enum class DockActionType : uint8_t { Undock = 0, Repair = 1, BuyUpgrade = 2, BuyShip = 3, SwitchShip = 4, AcceptMission = 5, SwitchMap = 6,
+                                      UnlockSkills = 7, BuySkill = 8 };
 
 struct DockActionMsg {
     DockActionType action = DockActionType::Undock;
@@ -488,6 +494,10 @@ struct SnapMe {
     bool mining = false;
     bool orbitGoal = false;       // im All schon einmal 100.000: Kartenwechsel frei (PlayerState::orbitGoal)
     bool alienGoal = false;       // Alien-Station schon einmal besiegt (PlayerState::alienGoal)
+    bool skillTree = false;       // Skilltree freigeschaltet (PlayerState::skillTree)
+    uint8_t skills[cfg::SK_COUNT] = {0, 0, 0, 0, 0};   // Stufe je Fähigkeit (cfg::Skill)
+    uint8_t comboN = 0;           // Combo-Kette: Abschüsse (PlayerState::comboN)
+    float comboT = 0;             // ... Sekunden seit dem letzten
     uint8_t mineKind = 0;
     int32_t mineId = -1;
     float mineT = 0;
@@ -584,7 +594,7 @@ struct SnapGate {
 
 struct SnapWreck {
     uint32_t id = 0;
-    float x = 0, z = 0;
+    float x = 0, y = 0.15f, z = 0;   // y: höher, solange ein Traktorstrahl es zieht
     float yaw = 0, tilt = 0;
     uint8_t variant = 0;
     uint16_t amount = 0, initial = 0;

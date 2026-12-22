@@ -90,7 +90,7 @@ void World::ResolveModels() {
 // kommt der letzte Versuch zurück, auch wenn er zu nah ist – lieber eine
 // etwas ungünstige Stelle als eine Endlosschleife.
 Vector3 World::RandomFreePos(float minDistStations, float minDistPlayer) {
-    const float lim = cfg::WORLD_HALF - 10.0f;
+    const float lim = fieldHalf - 10.0f;   // Schlachtkarte: größeres Feld
     Vector3 p{};
     for (int tries = 0; tries < 200; ++tries) {
         p = {Rand(-lim, lim), 0.0f, Rand(-lim, lim)};

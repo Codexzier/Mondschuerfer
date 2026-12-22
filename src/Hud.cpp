@@ -202,8 +202,9 @@ void StationLabel(const World& w, const Camera3D& cam, int idx, bool edgeArrow) 
     }
 }
 
-// Minikarte ("Radar") oben rechts: die ganze Karte (-WORLD_HALF..+WORLD_HALF
-// in x und z, also 300 x 300 Einheiten) verkleinert auf 230 x 230 Pixel.
+// Minikarte ("Radar") oben rechts: die ganze Karte (-fieldHalf..+fieldHalf
+// in x und z, meist WORLD_HALF, Schlachtkarte BATTLE_HALF) verkleinert auf
+// 230 x 230 Pixel.
 // Gezeigt werden: Stationen und Wracks immer, entdeckte Lagerstätten immer,
 // andere Schiffe nur im Radarkreis von 90 Einheiten um das eigene Schiff,
 // Ziele der eigenen Mission überall (pulsierend).
@@ -216,9 +217,9 @@ void Minimap(const World& w) {
     // Karten-y (die Höhe y spielt keine Rolle). -z liegt oben, so wie im
     // 3D-Bild: Die Kamera schaut immer von +z her auf das Schiff (sie dreht
     // nicht mit), "vorwärts" bei Drehwinkel 0 ist -z (ForwardFromYaw).
+    const float half = w.fieldHalf;
     auto map = [&](Vector3 p) {
-        return Vector2{r.x + (p.x + cfg::WORLD_HALF) / (2 * cfg::WORLD_HALF) * r.width,
-                       r.y + (p.z + cfg::WORLD_HALF) / (2 * cfg::WORLD_HALF) * r.height};
+        return Vector2{r.x + (p.x + half) / (2 * half) * r.width, r.y + (p.z + half) / (2 * half) * r.height};
     };
     // Gitter 6 x 6 (jedes Feld 50 x 50 Welteinheiten), fast durchsichtig (Alpha 18)
     for (int i = 1; i < 6; ++i) {
@@ -231,7 +232,7 @@ void Minimap(const World& w) {
     // Kartenpixel. Dieselbe Zahl steht unten als Filter für fremde Schiffe
     // (kein eigener cfg-Wert).
     Vector2 pp = map(p.pos);
-    DrawCircleLinesV(pp, 90.0f / (2 * cfg::WORLD_HALF) * r.width, Color{255, 255, 255, 35});
+    DrawCircleLinesV(pp, 90.0f / (2 * half) * r.width, Color{255, 255, 255, 35});
 
     // Lagerstätten nur, wenn der eigene Spieler sie entdeckt hat (Scanner).
     // Im Mehrspieler schickt der Server ohnehin nur die Lagerstätten, die
@@ -257,7 +258,16 @@ void Minimap(const World& w) {
     // außerhalb des Radarkreises)
     const float pulse = 0.5f + 0.5f * sinf(w.time * 5.0f);
     for (const SpaceStation& st : w.spaceStations)
-        DrawCircleLinesV(map(st.pos), st.r / (2 * cfg::WORLD_HALF) * r.width, w.alien ? Color{215, 140, 255, 220} : Color{110, 215, 225, 220});
+        DrawCircleLinesV(map(st.pos), st.r / (2 * half) * r.width, w.alien ? Color{215, 140, 255, 220} : Color{110, 215, 225, 220});
+    // Schlachtkarte: Großkampfschiffe (Kreis in ihrer Größe, Aliens violett
+    // mit roten Punkten für die noch heilen Schwachstellen, Verbündete blau)
+    for (const Capital& c : w.capitals) {
+        if (c.alien && c.WeakLeft() == 0) continue;
+        DrawCircleLinesV(map(c.pos), c.r / (2 * half) * r.width, c.alien ? Color{215, 140, 255, 220} : Color{110, 200, 255, 220});
+        if (!c.alien) continue;
+        for (const WeakPoint& wp : c.weak)
+            if (wp.hp > 0.0f) DrawCircleV(map(Vector3Add(c.pos, wp.off)), 2.2f * s, Color{255, 90, 70, 255});
+    }
     for (const Asteroid& a : w.asteroids) {
         if (a.dead) continue;
         const Vector2 m = map(a.pos);
@@ -273,9 +283,11 @@ void Minimap(const World& w) {
         if (Dist2D(sh.pos, p.pos) > 90.0f) continue;
         Vector2 m = map(sh.pos);
         // Rot: Piraten und Händler/Miner, die man angegriffen hat (sie wehren
-        // sich). Grün: andere Spieler. Hellblau: friedliche Miner/Händler.
+        // sich). Grün: andere Spieler. Türkis: verbündete Jäger
+        // (Schlachtkarte). Hellblau: friedliche Miner/Händler.
         Color c = (sh.faction == Faction::Pirate || sh.hostileToPlayer) ? BAD
                   : sh.kind == ShipKind::Player ? GOOD                  // andere Spieler (Mehrspieler)
+                  : sh.kind == ShipKind::Ally   ? Color{80, 225, 205, 255}
                                                 : Color{140, 200, 255, 255};
         DrawCircleV(m, 2.6f * s, c);
     }
@@ -357,6 +369,10 @@ std::string MissionProgress(const Mission& m) {
             return m.progress >= m.goal ? std::string("Alle an Bord: zum Trägerschiff!")
                                         : TextFormat("Kapseln %d / %d", m.progress, m.goal);
         case MissionType::Asteroids: return TextFormat("Abgefangen %d / %d", m.progress, m.goal);
+        case MissionType::Container:
+            return m.leg == 0 ? std::string("Alien-Frachter abschießen")
+                   : m.leg == 1 ? std::string("Container ankoppeln")
+                                : std::string("Container zum Trägerschiff schleppen!");
     }
     return std::string();
 }
@@ -745,7 +761,55 @@ static void DrawTrooperHud(const World& w, const Trooper& t, const Camera3D& cam
 // der Raumstation (Strukturpunkte, Abstand des nächsten Asteroiden oder Zeit
 // bis zur neuen Station), über jedem Asteroiden im Bild sein Trefferbalken.
 // Alien-Station (World::alien): ihr Schild und die verbleibende Zeit.
+// Schlachtkarte (World::battle): die Alien-Großkampfschiffe je mit dem Rest
+// ihrer Schwachstellen, im Bild über jeder Schwachstelle ihr Balken.
+static void DrawBattleHud(const World& w, const Camera3D& cam) {
+    const float s = Scale();
+    const float W = static_cast<float>(GetScreenWidth()), H = static_cast<float>(GetScreenHeight());
+    const Color alienCol{215, 140, 255, 255}, weakCol{255, 110, 80, 255};
+    std::vector<const Capital*> foes;
+    for (const Capital& c : w.capitals)
+        if (c.alien && c.WeakLeft() > 0) foes.push_back(&c);
+    for (const Capital* c : foes) {
+        for (const WeakPoint& wp : c->weak) {
+            if (wp.hp <= 0.0f) continue;
+            const Vector3 top{c->pos.x + wp.off.x, cfg::SHIP_ALTITUDE + 2.5f, c->pos.z + wp.off.z};
+            if (Vector3DotProduct(Vector3Subtract(top, cam.position), Vector3Subtract(cam.target, cam.position)) <= 0.0f) continue;
+            const Vector2 p = GetWorldToScreen(top, cam);
+            if (p.x < 0 || p.x > W || p.y < 0 || p.y > H) continue;
+            const float bw = 70 * s;
+            Bar({p.x - bw * 0.5f, p.y - 8 * s, bw, 6 * s}, wp.hp / wp.maxHp, weakCol);
+        }
+    }
+    const Rectangle r{W * 0.5f - 230 * s, 16 * s, 460 * s, 76 * s};
+    Panel(r);
+    const float x = r.x + 18 * s, bw = r.width - 36 * s;
+    float y = r.y + 10 * s;
+    Text("ALIEN-GROSSKAMPFSCHIFFE", x, y, 18 * s, alienCol);
+    if (foes.empty()) {
+        TextRight("besiegt", x + bw, y, 18 * s, GOOD);
+        y += 34 * s;
+        TextCentered(TextFormat("Neue Schlacht in %.0f s", std::max(0.0f, ceilf(w.battleDownT))), W * 0.5f, y, 18 * s, MUTED);
+        return;
+    }
+    TextRight(TextFormat("noch %d / %d", static_cast<int>(foes.size()), cfg::BATTLE_CAPITALS), x + bw, y, 18 * s, TEXT);
+    y += 26 * s;
+    // Je Schiff ein Balken (Summe der Schwachstellen), von West nach Ost
+    const float gap = 10 * s, cw = (bw - gap * (cfg::BATTLE_CAPITALS - 1)) / cfg::BATTLE_CAPITALS;
+    for (int i = 0; i < static_cast<int>(foes.size()) && i < cfg::BATTLE_CAPITALS; ++i) {
+        float hp = 0.0f, maxHp = 0.0f;
+        for (const WeakPoint& wp : foes[static_cast<size_t>(i)]->weak) { hp += wp.hp; maxHp += wp.maxHp; }
+        const float bx = x + i * (cw + gap);
+        Bar({bx, y, cw, 8 * s}, maxHp > 0.0f ? hp / maxHp : 0.0f, alienCol);
+        TextCentered(TextFormat("%d Schwachstellen", foes[static_cast<size_t>(i)]->WeakLeft()), bx + cw * 0.5f, y + 12 * s, 15 * s, MUTED);
+    }
+}
+
 static void DrawOrbitHud(const World& w, const Camera3D& cam) {
+    if (w.battle) {
+        DrawBattleHud(w, cam);
+        return;
+    }
     const float s = Scale();
     const float W = static_cast<float>(GetScreenWidth()), H = static_cast<float>(GetScreenHeight());
     const Color stationCol{110, 215, 225, 255}, rock{255, 150, 60, 255};
@@ -903,23 +967,24 @@ void DrawHud(const World& w, const Camera3D& cam, bool simulation) {
     StatBar(x, y, bw, "LAGER", TextFormat("%s / %s", Num(p.cargo).c_str(), Num(p.cargoMax).c_str()),
             static_cast<float>(p.cargo) / std::max(1, p.cargoMax), p.cargo >= p.cargoMax ? GOOD : ACCENT);
     y += 50 * s;
-    // Aufrüstungsstufen: vier Spalten (Reihenfolge wie cfg::Upgrade), je fünf
-    // kleine Kästchen; gefüllte Kästchen = gekaufte Stufen.
-    const char* names[4] = {"Antrieb", "Panzer", "Waffen", "Lager"};
-    float cx = x;
-    for (int i = 0; i < 4; ++i) {
-        Text(names[i], cx, y, 16 * s, MUTED);
-        for (int k = 0; k < cfg::UPGRADE_LEVELS; ++k) {
-            Color c = k < me.upgrades[i] ? ACCENT : Color{70, 76, 90, 255};
-            DrawRectangle(static_cast<int>(cx + k * 13 * s), static_cast<int>(y + 20 * s), static_cast<int>(10 * s),
-                          static_cast<int>(6 * s), c);
-        }
-        cx += bw / 4.0f;
+    // Die Aufrüstungen stehen nur noch in der Werft (Skilltree). Hier:
+    // Combo-Kette (Fähigkeit Combo-Multiplikator) mit dem Faktor für den
+    // nächsten Abschuss und der Restzeit der Kette als Balken.
+    if (me.skills[cfg::SK_COMBO] > 0) {
+        // Faktor, den der nächste Abschuss bekäme (wie World::ComboFactor)
+        const bool chain = me.comboN > 0 && me.comboT <= cfg::COMBO_WINDOW;
+        const int lvl = std::min(me.skills[cfg::SK_COMBO], cfg::SKILL_MAX[cfg::SK_COMBO]);
+        const float maxF = cfg::COMBO_MAX_BASE + cfg::COMBO_MAX_STEP * static_cast<float>(lvl - 1);
+        const float f = chain ? std::min(maxF, 1.0f + cfg::COMBO_STEP * static_cast<float>(me.comboN)) : 1.0f;
+        StatBar(x, y, bw, "COMBO", chain ? TextFormat("x%.2f  (%d in Folge)", f, me.comboN) : std::string("bereit"),
+                chain ? 1.0f - me.comboT / cfg::COMBO_WINDOW : 0.0f, Color{255, 200, 90, 255});
+    } else {
+        Text("COMBO", x, y, 16 * s, MUTED);
+        TextRight("in der Werft lernen", x + bw, y, 16 * s, MUTED);
     }
-    // Kanonen (gleichzeitige Schüsse) und verbleibende Leben
+    // Traktorstrahl (Reichweite) und verbleibende Leben
     y += 38 * s;
-    Text(TextFormat("KANONEN  %d", ShipGuns(w.settings.Ship(me.shipType), std::clamp(me.upgrades[cfg::UP_GUNS], 0, cfg::UPGRADE_LEVELS))),
-         x, y, 18 * s, TEXT);
+    if (me.skills[cfg::SK_TRACTOR] > 0) Text(TextFormat("TRAKTOR  %.1f m", w.TractorRange(me)), x, y, 18 * s, TEXT);
     TextRight(TextFormat("LEBEN  %d", me.lives), x + bw, y, 18 * s, me.lives <= 1 ? BAD : TEXT);
 
     Minimap(w);
@@ -964,34 +1029,42 @@ void DrawHud(const World& w, const Camera3D& cam, bool simulation) {
         Rectangle hr{W * 0.5f - 300 * s, H - 110 * s, 600 * s, 80 * s};
         const std::string key = controls::KeyHint(controls::Act::Interact);
         if (me.mining) {
-            // Abbau läuft: Fortschrittsbalken über MINING_TIME (5 s)
+            // Abbau läuft: Fortschrittsbalken über die Abbauzeit (5 s, mit
+            // Sammelmodul kürzer); ein Wrack am Traktorstrahl wird mitgezogen
             Panel(hr);
-            float f = me.mineT / cfg::MINING_TIME;
-            TextCentered(TextFormat("ABBAU LÄUFT ...  %.1f / %.0f s", me.mineT, cfg::MINING_TIME), W * 0.5f, hr.y + 12 * s, 22 * s, GOOD);
+            const float total = w.MiningTime(me);
+            float f = me.mineT / total;
+            const bool towing = me.mineKind == 2 && w.TractorRange(me) > 0.0f;
+            TextCentered(TextFormat("%s  %.1f / %.2f s", towing ? "TRAKTORSTRAHL ZIEHT ..." : "ABBAU LÄUFT ...", me.mineT, total), W * 0.5f,
+                         hr.y + 12 * s, 22 * s, GOOD);
             Bar({hr.x + 20 * s, hr.y + 44 * s, hr.width - 40 * s, 16 * s}, f, GOOD);
             TextRight(key + " abbrechen", hr.x + hr.width - 14 * s, hr.y + hr.height + 4 * s, 16 * s, MUTED);
         } else {
+            const char* fullHint = w.orbit ? "Lager voll! Zum Trägerschiff fliegen." : "Lager voll! Zur Handelsstation fliegen.";
             if (kind == 3) hint = p.cargo > 0 ? key + TextFormat(" Andocken: Handelsstation  (%s verkaufen)", Num(p.cargo).c_str())
                                               : key + " Andocken: Handelsstation";
             else if (kind == 4) hint = key + " Andocken: Werft (Upgrades)";
             else if (kind == 5) hint = key + " Andocken: Raumschiffsverkäufer";
             else if (kind == 6) { hint = key + (w.orbit ? " Rettungskapsel bergen" : " Person einsammeln"); hc = Color{255, 230, 120, 255}; }
+            else if (kind == 7) { hint = key + " Container ankoppeln"; hc = Color{255, 230, 120, 255}; }
             else if (kind == 1 || kind == 2) {
                 // InteractTarget liefert nur die ID; die Restmenge suchen wir
                 // in der passenden Liste (Lagerstätten bzw. Wracks).
                 int amount = 0;
                 if (kind == 1) { for (const auto& d : w.deposits) if (d.id == id) amount = d.amount; }
                 else { for (const auto& wr : w.wrecks) if (wr.id == id) amount = wr.amount; }
-                if (p.cargo >= p.cargoMax) { hint = "Lager voll! Zur Handelsstation fliegen."; hc = Color{255, 200, 120, 255}; }
+                if (p.cargo >= p.cargoMax) { hint = fullHint; hc = Color{255, 200, 120, 255}; }
                 else hint = key + TextFormat(" %s abbauen  (%s vorhanden)", kind == 1 ? "Kristalle" : "Wrack", Num(amount).c_str());
             } else if (p.cargo >= p.cargoMax) {
-                hint = "Lager voll! Zur Handelsstation fliegen.";
+                hint = fullHint;
                 hc = Color{255, 200, 120, 255};
             } else if (w.SampleTarget(p.pos, cfg::MINING_RANGE) >= 0) {
                 // Gelbe Kristalle baut kein Schiff ab (FPS-Modus)
                 hint = "Gelbe Kristalle: Erst muss ein SG-Team eine Probe nehmen.";
                 hc = Color{255, 225, 90, 255};
             }
+            // Schlachtkarte: Trümmer werden an beiden Trägerschiffen verkauft
+            if ((kind == 4 || kind == 5) && w.battle && p.cargo > 0) hint += TextFormat("  (%s verkaufen)", Num(p.cargo).c_str());
             if (!hint.empty()) {
                 // Panel passt sich der Textbreite an (20 px Rand je Seite)
                 float tw = Width(hint, 26 * s) + 40 * s;
@@ -1098,17 +1171,19 @@ static float DockTabs(const char* const* names, int count, int& tab, float x, fl
 // Reiter "Karte": Wechsel zwischen Mond, Weltraumkarte und Alien-Station
 // (World::CanSwitchMap). Mond <-> All: frei, sobald man auf beiden Karten je
 // einmal 100.000 erreicht hat; zur Alien-Station und von ihr weg: frei, sobald
-// man sie einmal besiegt hat. Vorher steht hier, was noch fehlt. Kontostand,
-// Aufrüstungen, Schiffe und Leben kommen mit. Je Zielkarte ein Knopf [1]/[2].
+// man sie einmal besiegt hat; ebenso die Schlachtkarte nach dem ersten Sieg
+// dort. Vorher steht hier, was noch fehlt. Kontostand, Aufrüstungen, Schiffe
+// und Leben kommen mit. Je Zielkarte ein Knopf [1]-[3].
 static void DrawMapTab(const World& w, const PlayerState& me, float x, float y, float bw, bool interactive, DockRequest& req) {
     const float s = Scale();
     const bool keyboard = controls::ActiveDevice() == controls::Device::KeyboardMouse;
     const int here = w.PilotMap();
-    const char* const hereText[3] = {"Du bist auf der Mondkarte.", "Du bist auf der Weltraumkarte.", "Du bist bei der Alien-Station."};
+    const char* const hereText[4] = {"Du bist auf der Mondkarte.", "Du bist auf der Weltraumkarte.", "Du bist bei der Alien-Station.",
+                                     "Du bist auf der Schlachtkarte."};
     Text(hereText[here], x, y, 24 * s, TEXT);
     y += 38 * s;
     const char* info = "Mond und Weltraumkarte: frei, wenn du auf beiden je einmal 100.000 Punkte erreicht hast. "
-                       "Alien-Station: frei, wenn du sie einmal besiegt hast. Kontostand, Aufrüstungen, Schiffe und Leben kommen mit.";
+                       "Alien-Station und Schlachtkarte: frei, wenn du sie einmal besiegt hast. Kontostand, Aufrüstungen, Schiffe und Leben kommen mit.";
     for (const std::string& line : WrapLines(info, bw, 18 * s)) {
         Text(line, x, y, 18 * s, MUTED);
         y += 24 * s;
@@ -1121,9 +1196,10 @@ static void DrawMapTab(const World& w, const PlayerState& me, float x, float y, 
         bool done;
         const char* doneText;
         const char* to;
-    } maps[3] = {{"Mondkarte", moonDone, "100.000 erreicht", "Zur Mondkarte"},
+    } maps[4] = {{"Mondkarte", moonDone, "100.000 erreicht", "Zur Mondkarte"},
                  {"Weltraumkarte", me.orbitGoal, "100.000 erreicht", "Zur Weltraumkarte"},
-                 {"Alien-Station", me.alienGoal, "besiegt", "Zur Alien-Station"}};
+                 {"Alien-Station", me.alienGoal, "besiegt", "Zur Alien-Station"},
+                 {"Schlachtkarte", me.battleGoal, "gewonnen", "Zur Schlachtkarte"}};
     for (const auto& m : maps) {
         Rectangle row{x, y, bw, 40 * s};
         DrawRectangleRec(row, Color{36, 42, 54, 220});
@@ -1132,15 +1208,15 @@ static void DrawMapTab(const World& w, const PlayerState& me, float x, float y, 
         y += 46 * s;
     }
     y += 10 * s;
-    // Zwei Knöpfe nebeneinander: die beiden anderen Karten
-    const float half = (bw - 12 * s) * 0.5f;
+    // Drei Knöpfe nebeneinander: die anderen Karten
+    const float third = (bw - 24 * s) / 3.0f;
     int slot = 0;
-    for (int t = 0; t < 3; ++t) {
+    for (int t = 0; t < 4; ++t) {
         if (t == here) continue;
         const bool can = w.CanSwitchMap(me, t);
-        const std::string label = (keyboard ? TextFormat("[%d]  ", slot + 1) : std::string()) + maps[t].to;
+        const std::string label = (keyboard ? TextFormat("[%d] ", slot + 1) : std::string()) + maps[t].to;
         bool hover = false;
-        const bool click = Button({x + slot * (half + 12 * s), y, half, 50 * s}, label, 22 * s, false, can && interactive, &hover);
+        const bool click = Button({x + slot * (third + 12 * s), y, third, 50 * s}, label, 18 * s, false, can && interactive, &hover);
         const bool key = interactive && IsKeyPressed(static_cast<KeyboardKey>(KEY_ONE + slot));
         if (interactive && can && (click || key)) req.switchMap = t;
         else if (interactive && !can && (key || (hover && PointerPressed()))) g_audio.Play(Sfx::Denied);
@@ -1260,10 +1336,13 @@ static void DrawMissionsTab(const World& w, const PlayerState& me, float x, floa
         const std::vector<std::string> lines = WrapLines(def.text, bw - 240 * s, 15 * s);
         for (size_t i = 0; i < lines.size() && i < 2; ++i)
             Text(lines[i], rr.x + 16 * s, rr.y + 38 * s + static_cast<float>(i) * 19 * s, 15 * s, MUTED);
-        // Rechts: Belohnung und Knopf. Nur ohne laufende Mission annehmbar.
+        // Rechts: Belohnung und Knopf. Nur ohne laufende Mission annehmbar,
+        // Container kapern erst mit der Traktor-Kupplung (Skilltree).
         TextRight("+" + Num(def.reward) + " Pkt.", rr.x + rr.width - 16 * s, rr.y + 8 * s, 20 * s, GOOD);
-        const bool can = cur == nullptr;
-        std::string bl = keyboard ? TextFormat("[%d]  Annehmen", row + 1) : std::string("Annehmen");
+        const bool locked = t == static_cast<int>(MissionType::Container) && me.skills[cfg::SK_COUPLING] <= 0;
+        const bool can = cur == nullptr && !locked;
+        std::string bl = locked ? std::string("braucht Kupplung")
+                                : keyboard ? TextFormat("[%d]  Annehmen", row + 1) : std::string("Annehmen");
         Rectangle b{rr.x + rr.width - 196 * s, rr.y + 36 * s, 180 * s, 38 * s};
         bool hover = false;
         const bool click = Button(b, bl, 20 * s, false, can && interactive, &hover);
@@ -1275,15 +1354,109 @@ static void DrawMissionsTab(const World& w, const PlayerState& me, float x, floa
     }
 }
 
+// Werft, Reiter "Ressourcen" (resources = true: Sammelmodul, Traktorstrahl,
+// Reichweite, Kupplung) bzw. "Geschick" (Combo-Multiplikator): Fähigkeiten
+// des Piloten (World::BuySkill), je eine Zeile mit Stufenkästchen, Wirkung
+// und Kaufknopf [1]-[4]. Solange der Skilltree nicht frei ist, steht hier
+// nur der Knopf zum Freischalten [1].
+static void DrawSkillTab(const World& w, const PlayerState& me, bool resources, float x, float y, float bw, bool interactive,
+                         DockRequest& req) {
+    const float s = Scale();
+    const bool keyboard = controls::ActiveDevice() == controls::Device::KeyboardMouse;
+    Text("Fähigkeiten gehören dir als Pilot und gelten für jedes deiner Schiffe.", x, y, 18 * s, MUTED);
+    y += 34 * s;
+    if (!me.skillTree) {
+        Rectangle row{x, y, bw, 74 * s};
+        DrawRectangleRec(row, Color{36, 42, 54, 220});
+        Text("Skilltree freischalten", row.x + 16 * s, row.y + 10 * s, 26 * s, TEXT);
+        Text("Öffnet die Äste Ressourcen abbauen und Piloten-Geschick.", row.x + 16 * s, row.y + 44 * s, 18 * s, MUTED);
+        const bool afford = me.balance >= cfg::SKILLTREE_COST;
+        const std::string bl = keyboard ? "[1]  " + Num(cfg::SKILLTREE_COST) + " Pkt." : Num(cfg::SKILLTREE_COST) + " Pkt.";
+        Rectangle b{row.x + row.width - 230 * s, row.y + 14 * s, 214 * s, 50 * s};
+        bool hover = false;
+        const bool click = Button(b, bl, 22 * s, false, afford && interactive, &hover);
+        const bool key = IsKeyPressed(KEY_ONE);
+        if (interactive && afford && (click || key)) req.unlockSkills = true;
+        else if (interactive && !afford && (key || (hover && PointerPressed()))) g_audio.Play(Sfx::Denied);
+        return;
+    }
+    static const int resourceSkills[] = {cfg::SK_COLLECT, cfg::SK_TRACTOR, cfg::SK_TRACTOR_RANGE, cfg::SK_COUPLING};
+    static const int pilotSkills[] = {cfg::SK_COMBO};
+    const int* list = resources ? resourceSkills : pilotSkills;
+    const int count = resources ? 4 : 1;
+    for (int i = 0; i < count; ++i) {
+        const int k = list[i];
+        const int lvl = me.skills[k];
+        const int maxLvl = cfg::SKILL_MAX[k];
+        const bool maxed = lvl >= maxLvl;
+        const bool ready = w.SkillReady(me, k);
+        // Wirkung: aktuell -> nächste Stufe (Werte aus Config.hpp, wie in World.cpp)
+        std::string desc;
+        switch (k) {
+            case cfg::SK_COLLECT: {
+                const float now = cfg::MINING_TIME * (1.0f - cfg::SKILL_COLLECT_STEP * static_cast<float>(lvl));
+                const float next = cfg::MINING_TIME * (1.0f - cfg::SKILL_COLLECT_STEP * static_cast<float>(lvl + 1));
+                desc = maxed ? TextFormat("Abbauzeit %.2f s", now) : TextFormat("Abbauzeit %.2f s  ->  %.2f s", now, next);
+                break;
+            }
+            case cfg::SK_TRACTOR:
+                desc = maxed ? TextFormat("Wracks bis %.1f m im Flug mitziehen", w.TractorRange(me))
+                             : TextFormat("Wracks bis %.0f m im Flug mitziehen", cfg::TRACTOR_RANGE);
+                break;
+            case cfg::SK_TRACTOR_RANGE: {
+                const float now = cfg::TRACTOR_RANGE * (1.0f + cfg::TRACTOR_RANGE_STEP * static_cast<float>(lvl));
+                const float next = cfg::TRACTOR_RANGE * (1.0f + cfg::TRACTOR_RANGE_STEP * static_cast<float>(lvl + 1));
+                desc = maxed ? TextFormat("Reichweite %.1f m", now) : TextFormat("Reichweite %.1f m  ->  %.1f m", now, next);
+                break;
+            }
+            case cfg::SK_COUPLING:
+                desc = "Container ankoppeln: schaltet Container-Missionen frei";
+                break;
+            default: {
+                const float next = cfg::COMBO_MAX_BASE + cfg::COMBO_MAX_STEP * static_cast<float>(lvl);
+                const float now = next - cfg::COMBO_MAX_STEP;
+                desc = maxed ? TextFormat("Abschüsse in %.0f s: bis x%.1f", cfg::COMBO_WINDOW, now)
+                       : lvl == 0 ? TextFormat("Abschüsse in %.0f s: Prämie bis x%.1f", cfg::COMBO_WINDOW, next)
+                                  : TextFormat("Abschüsse in %.0f s: bis x%.1f  ->  x%.1f", cfg::COMBO_WINDOW, now, next);
+                break;
+            }
+        }
+        Rectangle row{x, y, bw, 74 * s};
+        DrawRectangleRec(row, Color{36, 42, 54, 220});
+        Text(cfg::SKILL_NAMES[k], row.x + 16 * s, row.y + 10 * s, 26 * s, ready || lvl > 0 ? TEXT : MUTED);
+        // Stufenkästchen; bei zehn Stufen schmaler, damit sie vor die Wirkung passen
+        const float pitch = maxLvl > 5 ? 13.0f : 22.0f;
+        for (int b = 0; b < maxLvl; ++b) {
+            Color c = b < lvl ? ACCENT : Color{70, 76, 90, 255};
+            DrawRectangle(static_cast<int>(row.x + 16 * s + b * pitch * s), static_cast<int>(row.y + 46 * s),
+                          static_cast<int>((pitch - 4.0f) * s), static_cast<int>(10 * s), c);
+        }
+        Text(desc, row.x + 160 * s, row.y + 44 * s, 18 * s, MUTED);
+        const int cost = w.SkillCost(me, k);
+        const bool afford = ready && cost >= 0 && me.balance >= cost;
+        std::string bl;
+        if (maxed) bl = maxLvl == 1 ? "AKTIV" : "MAXIMUM";
+        else if (!ready) bl = std::string("braucht ") + cfg::SKILL_NAMES[cfg::SKILL_NEEDS[k]];
+        else bl = keyboard ? TextFormat("[%d]  %s Pkt.", i + 1, Num(cost).c_str()) : Num(cost) + " Pkt.";
+        Rectangle b{row.x + row.width - 230 * s, row.y + 14 * s, 214 * s, 50 * s};
+        bool hover = false;
+        const bool click = Button(b, bl, ready ? 22 * s : 16 * s, false, afford && interactive, &hover);
+        const bool key = IsKeyPressed(static_cast<KeyboardKey>(KEY_ONE + i));
+        if (interactive && afford && (click || key)) req.buySkill = k;
+        else if (interactive && !afford && !maxed && (key || (hover && PointerPressed()))) g_audio.Play(Sfx::Denied);
+        y += 82 * s;
+    }
+}
+
 // Wird jedes Frame gezeichnet, solange der Spieler angedockt ist. Es liest nur
 // die World und gibt zurück, was der Spieler angeklickt bzw. gedrückt hat
 // (DockRequest). Ob eine Aktion möglich ist (genug Punkte?), prüft es nur für
 // die Anzeige (Knopf grau, Ton "Abgelehnt"); die verbindliche Prüfung macht
 // World::Repair/BuyUpgrade – im Mehrspieler auf dem Server, der dafür den
 // eigenen, echten Kontostand benutzt.
-// Bedienung: Maus auf die Knöpfe oder Tasten R (Reparieren), 1-4 (Aufrüsten,
-// Schiff kaufen, mit Umschalt in Zahlung geben), 1-3 (Schiff wechseln bzw.
-// Mission annehmen), Tab (Karteireiter der Handelsstation), F oder ESC (Abdocken). Controller: Zeiger mit dem linken Stick, A klickt;
+// Bedienung: Maus auf die Knöpfe oder Tasten R (Reparieren), 1-5 (Aufrüsten
+// bzw. Fähigkeit kaufen, Schiff kaufen, mit Umschalt in Zahlung geben), 1-3
+// (Schiff wechseln bzw. Mission annehmen), Tab (Karteireiter), F oder ESC (Abdocken). Controller: Zeiger mit dem linken Stick, A klickt;
 // Y (wie F) oder B (wie ESC) docken ab. Die Tasten R und 1-4 stehen nur bei
 // Tastaturbenutzung auf den Knöpfen.
 // teamButton: an der Handelsstation neben "Abdocken" der Knopf "Als SG-Team
@@ -1494,10 +1667,13 @@ DockRequest DrawDockPanel(const World& w, bool interactive, bool teamButton) {
             if (Button(ub, undockLabel, 22 * s, true, interactive)) req.undock = true;
         }
     } else {
-        // --- Werft: fünf Aufrüstungen, je eine Zeile mit Stufenkästchen,
-        //     Wirkung (aktuell -> nächste Stufe) und Kaufknopf --------------------
-        // Auf dem Trägerschiff (Weltraumkarte) zusätzlich die Reiter Werft | Karte
-        const float panelH = w.orbit ? 658.0f : 600.0f;
+        // --- Werft = Skilltree. Reiter "Schiff": fünf Aufrüstungen des
+        //     geflogenen Schiffs (bleiben beim Schiff), je eine Zeile mit
+        //     Stufenkästchen, Wirkung (aktuell -> nächste Stufe) und Kaufknopf.
+        //     Reiter "Ressourcen" und "Geschick": Fähigkeiten des Piloten
+        //     (DrawSkillTab). Auf dem Trägerschiff (Weltraumkarte) zusätzlich
+        //     der Reiter "Karte". -------------------------------------------
+        const float panelH = 672.0f;
         Rectangle r{W * 0.5f - 400 * s, H * 0.5f - panelH * 0.5f * s, 800 * s, panelH * s};
         Panel(r);
         float x = r.x + 30 * s, y = r.y + 24 * s, bw = r.width - 60 * s;
@@ -1506,16 +1682,14 @@ DockRequest DrawDockPanel(const World& w, bool interactive, bool teamButton) {
         Text(title, x, y, 40 * s, Color{120, 210, 255, 255});
         TextRight("Kontostand  " + Num(me.balance), x + bw, y + 10 * s, 24 * s, ACCENT);
         y += 46 * s;
-        if (w.orbit) {
-            const char* tabNames[2] = {"Werft", "Karte"};
-            y += DockTabs(tabNames, 2, dockTab, x, y, bw, interactive);
-        }
-        if (w.orbit && dockTab == 1) {
+        const char* tabNames[4] = {"Schiff", "Ressourcen", "Geschick", "Karte"};
+        y += DockTabs(tabNames, w.orbit ? 4 : 3, dockTab, x, y, bw, interactive);
+        if (dockTab == 3) {
             DrawMapTab(w, me, x, y, bw, interactive, req);
-            Rectangle ub{x, r.y + r.height - 74 * s, bw, 50 * s};
-            if (Button(ub, undockLabel, 22 * s, true, interactive)) req.undock = true;
+        } else if (dockTab == 1 || dockTab == 2) {
+            DrawSkillTab(w, me, dockTab == 1, x, y, bw, interactive, req);
         } else {
-            Text("Rüste dein Schiff auf. Upgrades werden mit Ressourcenpunkten bezahlt.", x, y, 18 * s, MUTED);
+            Text("Aufrüstungen für dieses Schiff. Sie bleiben beim Schiff, auch wenn du wechselst.", x, y, 18 * s, MUTED);
             y += 34 * s;
 
             // t läuft in der Reihenfolge von cfg::Upgrade (Antrieb, Panzerung,
@@ -1583,10 +1757,9 @@ DockRequest DrawDockPanel(const World& w, bool interactive, bool teamButton) {
                 }
                 y += 82 * s;
             }
-            y += 6 * s;
-            Rectangle ub{x, y, bw, 50 * s};
-            if (Button(ub, undockLabel, 22 * s, true, interactive)) req.undock = true;
         }
+        Rectangle ub{x, r.y + r.height - 74 * s, bw, 50 * s};
+        if (Button(ub, undockLabel, 22 * s, true, interactive)) req.undock = true;
     }
 
     // F (dieselbe Taste wie zum Andocken) oder ESC verlassen die Station;
@@ -1642,6 +1815,8 @@ bool DrawGameOver(const World& w) {
 
 // Die Zahl im Untertitel ist fest eingetragen und muss zu cfg::GOAL_POINTS passen.
 bool DrawVictory(const World& w, bool toOrbit) {
+    if (toOrbit && w.alien)
+        return EndScreen(w, "STATION BESIEGT!", "Die Alien-Station ist zerstört! Jetzt geht es zur Schlachtkarte.", GOOD, "Weiter zur Schlachtkarte");
     if (toOrbit && w.orbit)
         return EndScreen(w, "ZIEL ERREICHT!", "100.000 Punkte im All! Jetzt geht es zur Alien-Station.", GOOD, "Weiter zur Alien-Station");
     if (toOrbit)

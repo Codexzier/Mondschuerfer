@@ -59,6 +59,8 @@ struct DockRequest {
     bool undock = false;
     bool repair = false;
     int buy = -1;          // Upgrade-Typ (cfg::Upgrade) oder -1
+    bool unlockSkills = false;   // Werft: Skilltree freischalten
+    int buySkill = -1;     // Werft: nächste Stufe dieser Fähigkeit (cfg::Skill) oder -1
     int buyShip = -1;      // Raumschiffsverkäufer: Schiffstyp (cfg::ShipTypeId) oder -1
     bool tradeIn = false;  // ... dabei das alte Schiff in Zahlung geben
     int switchShip = -1;   // Handelsstation, Tab "Schiff": zu diesem Schiffstyp wechseln, -1 = nein
@@ -71,7 +73,9 @@ struct DockRequest {
 // "Station" mit Verkaufsergebnis, Kontostand, Stationsausbau, Reparieren [R];
 // Tab "Schiff" zum Wechseln zwischen den eigenen Schiffen [1]-[3], Tab
 // "Missionen" zum Annehmen einer Mini-Mission [1]-[3] (Tab-Taste bzw. LB/RB
-// wechselt den Tab). Werft: vier Aufrüstungen [1]-[4].
+// wechselt den Tab). Werft (Skilltree): Reiter "Schiff" mit den fünf
+// Aufrüstungen des Schiffs [1]-[5], Reiter "Ressourcen" und "Geschick" mit
+// den Fähigkeiten des Piloten [1]-[4] (vorher dort [1] Skilltree freischalten).
 // Raumschiffsverkäufer: Schiffe kaufen [1]-[4] oder mit Inzahlunggabe
 // [Umschalt+1]-[4]. Reiter "Karte" (Handelsstation; auf dem Trägerschiff
 // auch Werft und Raumschiffsverkäufer): Wechsel Mond <-> Weltraumkarte [1]. Alle: Abdocken [F]/[ESC], am Controller Y oder B

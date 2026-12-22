@@ -55,7 +55,7 @@ std::string Points(long long v) {
 } // namespace
 
 Vector3 World::StartPos() const {
-    return orbit ? Vector3{0.0f, cfg::SHIP_ALTITUDE, cfg::ORBIT_CARRIER_Z - 26.0f} : Vector3{0.0f, cfg::SHIP_ALTITUDE, 24.0f};
+    return orbit ? Vector3{0.0f, cfg::SHIP_ALTITUDE, CarrierZ() - 26.0f} : Vector3{0.0f, cfg::SHIP_ALTITUDE, 24.0f};
 }
 
 // Mond: Blick nach Süden, weg von der Station; Weltraumkarte: nach Norden zur Station
@@ -95,7 +95,7 @@ void World::NewOrbit(unsigned int newSeed, long long delivered) {
     Notify(ps, "Punkte gibt es nur für abgeschossene Piraten. Ziel: 100.000.", Color{200, 220, 255, 255});
 }
 
-// Trägerschiff im Süden bei x (NewOrbit, NewAlien): Der Rumpf ist ein
+// Trägerschiff im Süden bei x (NewOrbit, NewAlien, NewBattle): Der Rumpf ist ein
 // Bauteil der Station; angedockt wird mitten auf dem Deck, mit zwei
 // Geschütztürmen (Schutz am Rückzugspunkt). Die Station liegt in Deckhöhe
 // (Render.cpp: Andockring auf dem Deck).
@@ -103,7 +103,7 @@ void World::AddCarrier(StationType type, const char* name, const char* hull, flo
     Station st;
     st.type = type;
     st.name = name;
-    st.pos = {x, DECK_Y, cfg::ORBIT_CARRIER_Z};
+    st.pos = {x, DECK_Y, CarrierZ()};
     const int carrier = ModelId(hull);
     st.parts.push_back({carrier, {0.0f, -ModelBounds(carrier).max.y * CARRIER_SCALE, 0.0f}, PI * 0.5f, CARRIER_SCALE, 0});
     st.turrets.push_back({{-6.0f, 0.0f, -4.0f}, 0.0f, 0.0f, 0, true});
@@ -118,11 +118,14 @@ void World::CarryPilot(PlayerState& ps, const PlayerState& from, bool keepBalanc
     ps.balance = keepBalance ? from.balance : 0;
     ps.orbitGoal = from.orbitGoal;
     ps.alienGoal = from.alienGoal;
+    ps.battleGoal = from.battleGoal;
     ps.delivered = from.delivered;
     ps.lives = from.lives;
     for (int u = 0; u < cfg::UP_COUNT; ++u) ps.upgrades[u] = from.upgrades[u];
     ps.shipType = from.shipType;
     ps.hangar = from.hangar;
+    ps.skillTree = from.skillTree;   // Skilltree gehört dem Piloten
+    for (int k = 0; k < cfg::SK_COUNT; ++k) ps.skills[k] = from.skills[k];
     ps.playTime = from.playTime;
     ps.kills = from.kills;
     ps.deaths = from.deaths;
@@ -150,6 +153,10 @@ void World::PlaceOrbitStation() {
 // Asteroiden kommen und fliegen, Einschläge an der Station; nach einer
 // Explosion die neue Station.
 void World::UpdateOrbit(float dt) {
+    if (battle) {
+        UpdateBattle(dt);   // vierte Karte: Großkampfschiffe und Jäger beider Seiten (Battle.cpp)
+        return;
+    }
     if (alien) {
         UpdateAlien(dt);   // dritte Karte: keine Asteroiden, keine Mutterschiffe (AlienStation.cpp)
         return;
@@ -356,11 +363,14 @@ void World::BossBounty(const Ship& s) {
     }
 }
 
-// Kartenwechsel von from nach target (PilotMap: 0 Mond, 1 All, 2 Alien-Station):
-// Mond <-> All ab dem ersten Ziel im All; zur Alien-Station und von ihr weg
-// erst, wenn sie einmal besiegt ist (Gesamtbedingung der Karte).
+// Kartenwechsel von from nach target (PilotMap: 0 Mond, 1 All, 2 Alien-Station,
+// 3 Schlachtkarte): Mond <-> All ab dem ersten Ziel im All; zur
+// Alien-Station und von ihr weg erst, wenn sie einmal besiegt ist
+// (Gesamtbedingung der Karte); ebenso zur Schlachtkarte und von ihr weg
+// erst nach dem ersten Sieg dort.
 bool World::MapUnlocked(const PlayerState& ps, int from, int target) {
-    if (target == from || target < 0 || target > 2) return false;
+    if (target == from || target < 0 || target > 3) return false;
+    if (from == 3 || target == 3) return ps.battleGoal;
     if (from == 2 || target == 2) return ps.alienGoal;
     return ps.orbitGoal;
 }
@@ -377,21 +387,26 @@ bool World::CanSwitchMap(const PlayerState& ps, int target) const {
 // der Kartenwechsel frei.
 void World::OrbitBounty(PlayerState& ps, const Ship& s) {
     const bool elite = s.kind == ShipKind::Elite;
-    const int bounty = elite ? cfg::ORBIT_BOUNTY_ELITE : cfg::ORBIT_BOUNTY_PIRATE;
-    const char* name = alien ? (elite ? "Tarnschiff" : "Alien-Jäger") : (elite ? "Elite-Pirat" : "Pirat");
-    OrbitPay(ps, bounty, Fmt("%s abgeschossen! +%s Punkte", name, Points(bounty).c_str()));
+    const char* name = alien || battle ? (elite ? "Tarnschiff" : "Alien-Jäger") : (elite ? "Elite-Pirat" : "Pirat");
+    // Combo-Multiplikator (Skilltree, ComboKill lief schon in DamageShip):
+    // Prämie mal Faktor, auf Zehner gerundet
+    const float combo = ComboFactor(ps);
+    const int bounty = static_cast<int>(lroundf(static_cast<float>(elite ? cfg::ORBIT_BOUNTY_ELITE : cfg::ORBIT_BOUNTY_PIRATE) * combo / 10.0f)) * 10;
+    const std::string comboText = combo > 1.001f ? Fmt("  (Combo x%.2f)", combo) : std::string();
+    OrbitPay(ps, bounty, Fmt("%s abgeschossen! +%s Punkte%s", name, Points(bounty).c_str(), comboText.c_str()));
 }
 
 // Punkte aufs Konto (Abschuss, Anteil am Mutterschiff) mit Meldung; danach
 // das Ziel prüfen. Auf der Alien-Station zählt nur der Sieg über die
-// Station (AlienStationDown), nicht der Kontostand.
+// Station (AlienStationDown), auf der Schlachtkarte nur der Sieg über die
+// Großkampfschiffe (BattleWon), nicht der Kontostand.
 // Einzelspieler: Ist die Alien-Station noch nicht besiegt, endet die Runde
 // wie auf dem Mond mit dem Siegesbildschirm ("Weiter zur Alien-Station",
 // main.cpp). Im Mehrspieler schickt der Server den Spieler dorthin.
 void World::OrbitPay(PlayerState& ps, int points, const std::string& text) {
     ps.balance += points;
     Notify(ps, text, Color{255, 210, 130, 255});
-    if (alien || ps.balance < cfg::GOAL_POINTS) return;
+    if (alien || battle || ps.balance < cfg::GOAL_POINTS) return;
     if (!ps.orbitGoal) {
         ps.orbitGoal = true;
         Notify(ps, "Kartenwechsel frei: Mond und All im Reiter Karte (Handelsstation, Trägerschiff).", Color{150, 230, 255, 255});

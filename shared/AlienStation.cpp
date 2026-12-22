@@ -84,6 +84,26 @@ void World::NewAlien(unsigned int newSeed, long long delivered) {
     Notify(ps, "Alien-Schiffe erholen sich, Tarnschiffe sieht man nur als leichte Krümmung.", Color{200, 220, 255, 255});
 }
 
+// Alien-Schiffe (Alien-Station, Schlachtkarte): Erholung nach
+// cfg::ALIEN_REGEN_DELAY ohne Treffer (nur mit regen), Tarnschiffe blenden
+// ihre Tarnung ein und aus (decloakT setzen FireBullet und DamageShip).
+void World::UpdateAlienShips(float dt, bool regen) {
+    for (Ship& s : ships) {
+        if (s.faction != Faction::Pirate || s.dead) continue;
+        if (s.crashing) {
+            s.cloak = 0.0f;   // abgeschossen: taumelt sichtbar
+            continue;
+        }
+        s.calmT += dt;
+        if (regen && s.calmT >= cfg::ALIEN_REGEN_DELAY && s.hp < s.maxHp) s.hp = std::min(s.maxHp, s.hp + s.maxHp / cfg::ALIEN_REGEN_TIME * dt);
+        if (s.kind != ShipKind::Elite) continue;
+        s.decloakT = std::max(0.0f, s.decloakT - dt);
+        const float want = s.decloakT > 0.0f ? 0.0f : 1.0f;
+        const float step = cfg::ALIEN_CLOAK_FADE * dt;
+        s.cloak = want > s.cloak ? std::min(want, s.cloak + step) : std::max(want, s.cloak - step);
+    }
+}
+
 // Neue Station der Aliens im Norden: Schild voll, die Zeit beginnt von vorn.
 // Auch der Mehrspieler-Client ruft das (NetClient::ApplyOrbit), damit Lage
 // und Größe zum Server passen.
@@ -108,20 +128,7 @@ void World::PlaceAlienStation() {
 // Alien-Schiffe, nach dem Sieg die neue Station, sonst die Zeit und die
 // Geschütze der Station.
 void World::UpdateAlien(float dt) {
-    for (Ship& s : ships) {
-        if (s.faction != Faction::Pirate || s.dead) continue;
-        if (s.crashing) {
-            s.cloak = 0.0f;   // abgeschossen: taumelt sichtbar
-            continue;
-        }
-        s.calmT += dt;
-        if (s.calmT >= cfg::ALIEN_REGEN_DELAY && s.hp < s.maxHp) s.hp = std::min(s.maxHp, s.hp + s.maxHp / cfg::ALIEN_REGEN_TIME * dt);
-        if (s.kind != ShipKind::Elite) continue;
-        s.decloakT = std::max(0.0f, s.decloakT - dt);
-        const float want = s.decloakT > 0.0f ? 0.0f : 1.0f;
-        const float step = cfg::ALIEN_CLOAK_FADE * dt;
-        s.cloak = want > s.cloak ? std::min(want, s.cloak + step) : std::max(want, s.cloak - step);
-    }
+    UpdateAlienShips(dt, true);
 
     if (stationDownT > 0.0f) {
         stationDownT -= dt;
@@ -210,7 +217,8 @@ void World::DamageAlienStation(float dmg, int attackerPlayerId) {
 
 // Schild 0: große Explosion, die Station ist weg. Belohnung nach Anteil am
 // Schaden (wie BossBounty, Orbit.cpp); für alle Piloten auf der Karte ist sie
-// geschafft (alienGoal). Einzelspieler: gleich speichern (main.cpp).
+// geschafft (alienGoal). Einzelspieler: gleich speichern (main.cpp), beim
+// ersten Mal (Schlachtkarte noch offen) weiter zur Schlachtkarte.
 void World::AlienStationDown() {
     const SpaceStation st = spaceStations[0];
     for (int k = 0; k < 10; ++k) {
@@ -249,4 +257,10 @@ void World::AlienStationDown() {
     }
     alienDamage.clear();
     wantAutosave = !isServer && !simulation;
+    // Einzelspieler: Solange die Schlachtkarte noch nicht gewonnen ist, endet
+    // die Runde mit dem Siegesbildschirm ("Weiter zur Schlachtkarte", main.cpp)
+    if (!isServer && !simulation && !players.empty() && !players[0].battleGoal && outcome == Outcome::None) {
+        outcome = Outcome::Won;
+        outcomeT = 0.0f;
+    }
 }
