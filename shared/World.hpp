@@ -77,7 +77,9 @@ enum class Faction { Player, Pirate, Neutral };
 // Convoy = Frachter der Mission "Konvoi verteidigen" (Faction::Player: Spieler
 // treffen sie nicht, Piraten greifen sie an).
 // Boss = Alien-Mutterschiff der Weltraumkarte (Faction::Pirate, Orbit.cpp).
-enum class ShipKind { Player = 0, Pirate = 1, Elite = 2, Miner = 3, Convoy = 4, Boss = 5 };
+// Ally = verbündeter Jäger der Schlachtkarte (Faction::Player, Battle.cpp),
+// Freighter = Alien-Frachter der Container-Mission (Faction::Pirate, ohne Waffen).
+enum class ShipKind { Player = 0, Pirate = 1, Elite = 2, Miner = 3, Convoy = 4, Boss = 5, Ally = 6, Freighter = 7 };
 // Zustände der KI (Ai.cpp). Wander/Attack: Piraten (und wütende Händler).
 // GoMine -> Mining -> GoSell -> Docked -> GoMine: der Kreislauf der Händler.
 // Flee: Händler flieht vor einem Piraten.
@@ -168,6 +170,9 @@ struct Ship {
     // Sekunden lang. Im Mehrspieler kommt cloak vom Server.
     float cloak = 0.0f;
     float decloakT = 0.0f;
+    // Container-Mission: Spielerschiff schleppt einen Container, Anteil des
+    // Höchsttempos (UpdateShipPhysics; 1 = frei)
+    float towSpeed = 1.0f;
 };
 
 // Zustand einer Lagerstätte im FPS-Modus (Zahlenwerte bleiben fest, sie
@@ -602,7 +607,7 @@ struct OwnedShip {
 // Versorgungsfrachter wie der Konvoi, nur vom Trägerschiff zur Raumstation.
 // Zahlenwerte: Index in cfg::MISSIONS und Teil des Netzwerkprotokolls.
 // ---------------------------------------------------------------------------
-enum class MissionType { Persons = 0, Pirates = 1, Convoy = 2, Capsules = 3, Asteroids = 4, Supply = 5 };
+enum class MissionType { Persons = 0, Pirates = 1, Convoy = 2, Capsules = 3, Asteroids = 4, Supply = 5, Container = 6 };
 
 struct Mission {
     int id = 0;                   // eindeutig (World::nextMissionId)
@@ -619,6 +624,8 @@ struct Mission {
     float t = 0.0f;
     int waves = 0;
     bool hold = false;            // Konvoi/Asteroiden warten (Auftraggeber angedockt oder ohne Schiff)
+    // Container-Mission: leg 0 = Frachter abschießen, 1 = Container ankoppeln,
+    // 2 = zum Trägerschiff schleppen
 };
 
 // Eine verirrte Person (Mission "Personen einsammeln") bzw. eine treibende
@@ -633,8 +640,49 @@ struct Person {
     int model = -1;
 };
 
+// Container der Container-Mission (Battle.cpp): treibt nach dem Abschuss des
+// Frachters im All; angekoppelt hängt er hinter dem Schiff des Auftraggebers.
+struct CargoPod {
+    int id = 0;
+    int mission = -1;             // Mission::id
+    int owner = -1;               // Spieler-ID des Auftraggebers
+    Vector3 pos{};
+    float yaw = 0.0f;
+    bool towed = false;           // angekoppelt
+};
+
+// Schlachtkarte (Battle.cpp): Großkampfschiff. Die Aliens haben vier
+// leuchtende Schwachstellen (off = Lage relativ zur Mitte, schon gedreht),
+// der Rumpf nimmt nur BATTLE_HULL_FACTOR des Schadens (an der nächsten
+// Schwachstelle). Die verbündeten sind unverwundbar und fangen
+// Alien-Geschosse ab. Beide schießen mit Geschützen auf Jäger der Gegenseite.
+struct WeakPoint {
+    Vector3 off{};
+    float hp = 0.0f, maxHp = 0.0f;
+    float hitFlash = 0.0f;
+};
+struct Capital {
+    int id = 0;
+    bool alien = false;
+    int model = -1;
+    float scale = 1.0f;
+    Vector3 pos{};                // Modellursprung (Oberkante knapp unter der Flughöhe)
+    float yaw = 0.0f;
+    float r = 10.0f;              // ungefährer Radius (Minikarte, Abstand der Geschütze)
+    float hx = 5.0f, hz = 5.0f;   // halbe Breite und Länge des Rumpfs (Treffer im gedrehten Rechteck)
+    WeakPoint weak[cfg::BATTLE_WEAK_POINTS];
+    float gunT = 0.0f;
+    std::vector<std::pair<int, float>> damage;   // Schaden je Spieler-ID (Belohnung nach Anteil)
+    int WeakLeft() const {
+        int n = 0;
+        for (const WeakPoint& w : weak) n += w.hp > 0.0f ? 1 : 0;
+        return n;
+    }
+};
+
 // Markierung auf der Minikarte für die laufende Mission des Spielers.
-// kind: 0 = Person/Rettungskapsel, 1 = Ziel (Pirat, Asteroid), 2 = Konvoi-Frachter.
+// kind: 0 = Person/Rettungskapsel/Container, 1 = Ziel (Pirat, Asteroid,
+// Frachter), 2 = Konvoi-Frachter bzw. Ziel zum Abliefern.
 struct MissionMarker {
     int kind = 0;
     Vector3 pos{};
@@ -703,6 +751,9 @@ struct PlayerState {
     // allen drei Karten frei. Vorher führt das Ziel auf der Weltraumkarte
     // zur Alien-Station, und von dort geht es erst nach dem Sieg zurück.
     bool alienGoal = false;
+    // Schlachtkarte (vierte Karte) einmal gewonnen: Wechsel zu ihr und von
+    // ihr weg frei. Vorher führt der erste Sieg über die Alien-Station dorthin.
+    bool battleGoal = false;
     // Mehrspieler: alle Leben verbraucht, Fortschritt zurückgesetzt
     // (ResetProgress). Ein Pilot im All kommt dann zurück auf den Mond.
     bool progressLost = false;
@@ -784,8 +835,13 @@ public:
     // Süden ein Trägerschiff (Reparatur und Kartenwechsel), dazu
     // Alien-Schiffe, die sich erholen, ein Teil davon getarnt.
     void NewAlien(unsigned int seed, long long delivered);
-    // Karten der Piloten: 0 = Mond, 1 = Weltraumkarte, 2 = Alien-Station
-    int PilotMap() const { return alien ? 2 : orbit ? 1 : 0; }
+    // Schlachtkarte, vierte Karte der Piloten (Battle.cpp): ersetzt die
+    // komplette Welt wie NewOrbit. Großes Feld, im Norden drei
+    // Alien-Großkampfschiffe, im Süden zwei verbündete und das Trägerschiff
+    // (Werft, Raumschiffsverkäufer), dazu Jäger beider Seiten.
+    void NewBattle(unsigned int seed, long long delivered);
+    // Karten der Piloten: 0 = Mond, 1 = Weltraumkarte, 2 = Alien-Station, 3 = Schlachtkarte
+    int PilotMap() const { return battle ? 3 : alien ? 2 : orbit ? 1 : 0; }
     // Kartenwechsel auf die Karte target (PilotMap) frei? Angedockt an der
     // Handelsstation (Mond) bzw. an einem Trägerschiff (All). Mond <-> All
     // ab PlayerState::orbitGoal, die Alien-Station und der Weg von ihr
@@ -883,6 +939,9 @@ public:
 
     // --- Mini-Missionen (Abschnitt "Missionen" in World.cpp) -----------------
     int MissionSlots() const;   // so viele Missionen gleichzeitig (Angebote + laufende)
+    // Gibt es die Missionsart auf dieser Karte? Mond bzw. Weltraumkarte nach
+    // cfg::MissionDef::orbit, Schlachtkarte nur Rettungskapseln und Container.
+    bool MissionOnMap(int type) const;
     Mission* FindMission(int id);
     const Mission* FindMission(int id) const;
     // Handelsstation, Tab "Missionen": ein Angebot dieser Art annehmen.
@@ -1032,6 +1091,15 @@ public:
     float alienT = 0.0f;
     std::vector<std::pair<int, float>> alienDamage;
     float alienGunT = 0.0f;
+    // Schlachtkarte, vierte Karte der Piloten (NewBattle, Battle.cpp):
+    // Großkampfschiffe beider Seiten, Container der Container-Mission,
+    // Restzeit bis zur neuen Schlacht (> 0: gewonnen) und Takt der
+    // verbündeten Jäger. Gilt zusätzlich zu orbit; fieldHalf = BATTLE_HALF.
+    bool battle = false;
+    std::vector<Capital> capitals;
+    float battleDownT = 0.0f;
+    float allySpawnT = 0.0f;
+    std::vector<CargoPod> pods;   // Container-Mission (auch Weltraumkarte)
     GameSettings settings;     // Einzelspieler: Standardwerte; Server/Client: vom Server
     // Zufallsgenerator (Mersenne-Twister). Gleicher Seed -> gleiche Zahlenfolge.
     // Darauf beruht, dass Client und Server dieselbe Mondoberfläche erzeugen,
@@ -1189,6 +1257,25 @@ public:
     void FireAlienGun(const SpaceStation& st, const Ship& target);
     void DamageAlienStation(float dmg, int attackerPlayerId);   // Treffer eines Spielergeschosses (UpdateBullets)
     void AlienStationDown();                           // Schild 0: Belohnung nach Anteil, Karte geschafft
+    void UpdateAlienShips(float dt, bool regen);       // Erholung (regen) und Tarnung der Alien-Schiffe (UpdateAlien, UpdateBattle)
+    // Schlachtkarte (Battle.cpp)
+    float CarrierZ() const;                            // Lage der Trägerschiffe im Süden (Weltraumkarte / Schlachtkarte)
+    float WreckRestY() const { return battle ? cfg::BATTLE_WRECK_Y : 0.15f; }   // Höhe eines liegenden Wracks
+    void PlaceCapitals(bool allies);                   // drei Alien-Großkampfschiffe (allies: auch die beiden verbündeten)
+    void UpdateBattle(float dt);                       // Geschütze, verbündete Jäger, neue Schlacht (aus UpdateOrbit)
+    void SpawnAlly();                                  // verbündeter Jäger an einem verbündeten Großkampfschiff
+    void UpdateAlly(Ship& s, float dt);                // KI der verbündeten Jäger (Ai.cpp)
+    void FireCapitalGun(const Capital& c, const Ship& target);
+    bool HitCapital(Bullet& b);                        // Geschoss trifft ein Großkampfschiff? (UpdateBullets)
+    void DamageWeakPoint(Capital& c, int k, float dmg, int attackerPlayerId);
+    void CapitalDown(Capital& c);                      // alle Schwachstellen zerstört: Explosion, Belohnung nach Anteil
+    void BattleWon();                                  // alle Alien-Großkampfschiffe zerstört
+    void AddBattleWreck(Vector3 pos, int model, int amount);
+    // Container-Mission (Battle.cpp)
+    void StartContainerMission(Mission& m, Vector3 shipPos);
+    void ContainerDrop(const Ship& freighter);        // Frachter abgeschossen: Container treibt (MissionShipDown)
+    void CouplePod(PlayerState& ps, int podId);        // Taste F, InteractTarget kind 7
+    void UpdateContainerMission(Mission& m, PlayerState& ps, float dt, std::vector<std::pair<int, bool>>& ended);
     void UpdateTrooperAi(Trooper& t, float dt);        // Eingabe einer KI-Figur (Ai.cpp)
     // Bodengegner (Ai.cpp): beschossen oder getroffen, Schuss gehört, Gruppe alarmieren
     void NoticeShooter(Trooper& t, int shooterId);

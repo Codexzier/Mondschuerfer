@@ -313,7 +313,7 @@ struct MissionDef {
     const char* subtitle[3];
     bool orbit = false;
 };
-constexpr int MISSION_TYPE_COUNT = 6;
+constexpr int MISSION_TYPE_COUNT = 7;
 constexpr MissionDef MISSIONS[MISSION_TYPE_COUNT] = {
     {"Personen einsammeln", "Drei verirrte Personen abholen [F] und zu einer Handelsstation bringen.", 2000,
      {"clip_collectingpersonal_start.mpg", "clip_collectingpersonal_end.mpg", ""},
@@ -345,6 +345,13 @@ constexpr MissionDef MISSIONS[MISSION_TYPE_COUNT] = {
      {"Unsere Versorgungsfrachter fliegen jetzt zur Raumstation. Begleiten Sie sie und halten Sie uns die Aliens vom Leib.",
       "Die Versorgungsgüter sind an der Raumstation angekommen. Danke für den Geleitschutz, Commander.",
       "Alle Frachter wurden zerstört. Die Raumstation wartet vergeblich auf ihre Versorgung."},
+     true},
+    // Weltraumkarte und Schlachtkarte, braucht die Traktor-Kupplung (Skilltree); noch ohne Clips
+    {"Container kapern", "Alien-Frachter abschießen, Container ankoppeln [F] und zum Trägerschiff schleppen. Braucht die Traktor-Kupplung.", 15000,
+     {"", "", ""},
+     {"Commander, ein Alien-Frachter mit Begleitschutz ist unterwegs. Schießen Sie ihn ab und schleppen Sie seinen Container zu uns.",
+      "Der Container ist an Bord. Hervorragende Arbeit, Commander.",
+      "Der Container ist verloren. Die Mission ist gescheitert."},
      true},
 };
 // Funksprüche außerhalb der Missionen (PlayerState::cue ab CUE_NEWSTART):
@@ -589,5 +596,62 @@ constexpr float ALIEN_REGEN_TIME = 8.0f;         // ... von 0 auf voll in so vie
 constexpr float ALIEN_DECLOAK_TIME = 1.5f;       // Tarnschiff sichtbar nach einem Schuss ...
 constexpr float ALIEN_DECLOAK_HIT = 0.8f;        // ... bzw. nach einem Treffer
 constexpr float ALIEN_CLOAK_FADE = 2.5f;         // Tarnung ein- und ausblenden (je Sekunde)
+
+// Schlachtkarte, die vierte Karte der Piloten (shared/Battle.cpp): Wer die
+// Alien-Station zum ersten Mal besiegt, fliegt hier weiter. Offenes
+// Schlachtfeld (größer als die Weltraumkarte), die Front in der Mitte. Im
+// Norden drei Alien-Großkampfschiffe mit je vier Schwachstellen, im Süden
+// zwei verbündete Großkampfschiffe und das Trägerschiff (Werft und
+// Raumschiffsverkäufer, dort werden auch Trümmer verkauft). Verbündete Jäger
+// (ShipKind::Ally) kämpfen gegen die Aliens (Typ 1 und Tarnschiffe).
+// Ziel: alle drei Alien-Großkampfschiffe zerstören, ohne Zeitlimit; danach
+// beginnt nach BATTLE_RESPAWN eine neue Schlacht. Platzhaltermodelle: das
+// Trägerschiff für die Verbündeten, das Alien-Mutterschiff für die Aliens.
+constexpr float BATTLE_HALF = 450.0f;            // Spielfeld -450..+450 m (Weltraumkarte: ±300)
+constexpr float BATTLE_CARRIER_Z = 390.0f;       // Trägerschiffe (Werft, Verkäufer) ganz im Süden
+constexpr float BATTLE_ALLY_Z = 220.0f;          // verbündete Großkampfschiffe
+constexpr float BATTLE_ALLY_X = 190.0f;          // ... je so weit links und rechts der Mitte
+constexpr float BATTLE_ALIEN_Z = -260.0f;        // Alien-Großkampfschiffe im Norden
+constexpr float BATTLE_ALIEN_X = 230.0f;         // ... links, Mitte, rechts
+constexpr float BATTLE_FRONT_Z = 140.0f;         // Front: Jäger kreuzen zwischen -BATTLE_FRONT_Z und +BATTLE_FRONT_Z
+constexpr const char* BATTLE_ALLY_MODEL = "carrier/carrier-b";
+constexpr float BATTLE_ALLY_SCALE = 36.0f;
+constexpr const char* BATTLE_ALIEN_MODEL = "ships/alien-mothership";
+constexpr float BATTLE_ALIEN_SCALE = 14.0f;      // gut 45 m lang
+constexpr int BATTLE_CAPITALS = 3;               // Alien-Großkampfschiffe je Schlacht
+constexpr int BATTLE_WEAK_POINTS = 4;            // leuchtende Schwachstellen je Alien-Großkampfschiff
+constexpr float BATTLE_WEAK_HP = 2000.0f;        // so viel Schaden hält eine Schwachstelle aus
+constexpr float BATTLE_WEAK_RADIUS = 3.5f;       // Trefferkreis einer Schwachstelle (x/z)
+constexpr float BATTLE_HULL_FACTOR = 0.25f;      // Rumpftreffer: so viel Schaden an der nächsten Schwachstelle
+constexpr int BATTLE_WEAK_BOUNTY = 5000;         // Schwachstelle zerstört (ohne Combo)
+constexpr int BATTLE_CAPITAL_BOUNTY = 50000;     // Großkampfschiff zerstört, geteilt nach Schaden
+constexpr float BATTLE_RESPAWN = 60.0f;          // Sekunden nach dem Sieg bis zur neuen Schlacht
+constexpr float BATTLE_GUN_RANGE = 45.0f;        // Geschütze der Großkampfschiffe: so weit über die Hülle hinaus
+constexpr float BATTLE_GUN_INTERVAL = 0.6f;      // ein Schuss je Geschütz und so viele Sekunden
+constexpr int BATTLE_GUNS = 2;                   // so viele Ziele gleichzeitig
+constexpr float BATTLE_GUN_DAMAGE = 10.0f;
+constexpr int BATTLE_ALIENS = 16;                // Alien-Jäger gleichzeitig (Einzelspieler; mit Verbündeten höchstens ca. 40 Schiffe)
+constexpr int BATTLE_ALLIES = 12;                // verbündete Jäger gleichzeitig
+constexpr float BATTLE_ALLY_AGGRO = 60.0f;       // Sichtweite der verbündeten Jäger
+// Trümmer (Wracks im All): Ladung je Schiffsart; liegen in BATTLE_WRECK_Y
+// und verschwinden nach BATTLE_WRECK_LIFE Sekunden
+constexpr int BATTLE_SALVAGE_PIRATE = 300;
+constexpr int BATTLE_SALVAGE_ELITE = 600;
+constexpr int BATTLE_SALVAGE_ALLY = 400;
+constexpr int BATTLE_SALVAGE_FREIGHTER = 800;
+constexpr int BATTLE_SALVAGE_WEAK = 1000;        // Trümmer einer zerstörten Schwachstelle
+constexpr float BATTLE_WRECK_Y = SHIP_ALTITUDE - 1.4f;
+constexpr float BATTLE_WRECK_LIFE = 180.0f;
+// Container-Mission (Raumschiffsverkäufer, Weltraumkarte und Schlachtkarte,
+// braucht die Traktor-Kupplung): Alien-Frachter mit Begleitschutz
+// abschießen, Container ankoppeln [F] und langsamer zum Trägerschiff schleppen.
+constexpr float CONTAINER_FREIGHTER_HP = 300.0f;
+constexpr float CONTAINER_FREIGHTER_SPEED = 7.0f;
+constexpr int CONTAINER_ESCORTS = 3;
+constexpr float CONTAINER_TOW_DIST = 6.5f;       // Container hängt so weit hinter dem Heck
+constexpr float CONTAINER_TOW_SPEED = 0.6f;      // Höchsttempo beim Schleppen (Anteil)
+constexpr float CONTAINER_DELIVER_RANGE = 30.0f; // so nah am Trägerschiff gilt er als abgeliefert
+constexpr const char* CONTAINER_MODEL = "monorail_trainBox";
+constexpr float CONTAINER_SCALE = 3.0f;
 
 } // namespace cfg

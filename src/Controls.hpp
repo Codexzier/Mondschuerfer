@@ -101,6 +101,10 @@ public:
     // "zurückgesetzt" (Reset); "" = noch keins.
     const char* LastEnd() const { return lastEnd_; }
 
+    // Halbe Kantenlänge des Spielfelds (World::fieldHalf): Mausziele werden
+    // darauf begrenzt. Vor Read setzen.
+    float fieldHalf = cfg::WORLD_HALF;
+
 private:
     controls::FlightTarget target_;      // Mausziel (ControlsMath.hpp)
     bool holding_ = false;               // linke Maustaste gehalten: Ziel folgt dem Zeiger

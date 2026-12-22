@@ -335,6 +335,10 @@ glimmen.
     Mission gescheitert (ein Einschlag kostet ein Zehntel der Struktur).
   - *Versorgungsfrachter eskortieren* (10.000 Punkte): drei Frachter fliegen vom Trägerschiff zur
     Raumstation, unterwegs greifen zwei Piratenwellen an.
+  - *Container kapern* (15.000 Punkte, auch auf der Schlachtkarte, braucht die Traktor-Kupplung,
+    vorerst nur im Einzelspieler): einen Alien-Frachter (rot auf dem Radar) mit drei Begleitern
+    abschießen, den treibenden Container (gelb) mit F ankoppeln und langsamer zu einem
+    Trägerschiff schleppen.
 - **Kampf:** Leertaste feuert 2 Schuss pro Sekunde mit je 10 Schaden. Dein Schild hat zu Beginn
   100 Punkte: nach 10 Treffern stürzt das Schiff ab, und das Spiel ist zu Ende.
   - *Piraten* (rötlich) greifen an, sobald du in ihre Nähe kommst.
@@ -371,10 +375,23 @@ glimmen.
   Im Süden liegt nur ein Trägerschiff: reparieren (Reiter *Schiff*) und Kartenwechsel (Reiter
   *Karte*), kein Schiffswechsel. Die besiegte Station bringt 100.000 Punkte, aufgeteilt nach dem
   Schaden; nach einer Minute kommt eine neue.
+- **Schlachtkarte** (vorerst nur im Einzelspieler): Der erste Sieg über die Alien-Station führt mit
+  *Weiter zur Schlachtkarte* auf die vierte Karte (der Kontostand bleibt). Das Feld ist größer als
+  die Weltraumkarte, die Front liegt in der Mitte. Im Norden stehen drei **Alien-Großkampfschiffe**
+  mit je vier rot leuchtenden **Schwachstellen**: Treffer dort zählen voll, Treffer am Rumpf nur zu
+  einem Viertel. Jede zerstörte Schwachstelle bringt 5.000 Punkte und Trümmer; sind alle vier weg,
+  explodiert das Schiff, und 50.000 Punkte werden nach dem Schaden aufgeteilt. Sind alle drei
+  zerstört, ist die Schlacht gewonnen, nach einer Minute beginnt eine neue (kein Zeitlimit). Im
+  Süden kämpfen zwei verbündete Großkampfschiffe und verbündete Jäger (türkis auf dem Radar) mit
+  dir; ganz im Süden liegt das Trägerschiff mit Werft und Raumschiffsverkäufer. Abschüsse bringen
+  2.000 bzw. 5.000 Punkte (mit Combo). Jedes abgeschossene Schiff, auch von Verbündeten,
+  hinterlässt **Trümmer** (300 bis 1.000), die du wie ein Wrack abbaust (mit Traktorstrahl im
+  Flug); verkauft wird die Ladung beim Andocken am Trägerschiff.
   Ab dem ersten Ziel im All ist der **Kartenwechsel** zwischen Mond und All frei: Reiter *Karte* an der
-  Handelsstation (Mond) bzw. an den Trägerschiffen ([1]/[2] für die beiden anderen Karten). Zur
+  Handelsstation (Mond) bzw. an den Trägerschiffen ([1] bis [3] für die anderen Karten). Zur
   Alien-Station und von ihr weg geht es so, sobald du sie einmal besiegt hast; bis dahin führt das
-  Ziel im All wieder dorthin. Der Kontostand gilt für alle Karten und bleibt beim Wechsel; das Ziel
+  Ziel im All wieder dorthin. Ebenso zur Schlachtkarte und von ihr weg, sobald du dort einmal
+  gewonnen hast. Der Kontostand gilt für alle Karten und bleibt beim Wechsel; das Ziel
   auf dem Mond bringt dann ebenfalls eine neue Runde statt des Sprungs ins All. *Fortsetzen* führt
   auf die Karte, auf der du zuletzt warst.
 - **Fortsetzen:** Das Spiel speichert automatisch beim Andocken, nach jedem SG-Einsatz und beim Schließen des Fensters,

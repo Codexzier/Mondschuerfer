@@ -377,6 +377,8 @@ void DrawMovingModels(const World& w, Vector3 focus, float cullR, float hitFlash
         Color tint = WHITE;
         if (s.kind == ShipKind::Pirate) tint = Color{255, 150, 145, 255};
         else if (s.kind == ShipKind::Elite) tint = Color{190, 150, 255, 255};
+        else if (s.kind == ShipKind::Ally) tint = Color{170, 220, 255, 255};       // verbündeter Jäger (Schlachtkarte)
+        else if (s.kind == ShipKind::Freighter) tint = Color{200, 160, 255, 255};  // Alien-Frachter (Container-Mission)
         // Treffer-Aufblitzen: hitFlash springt beim Treffer auf 1 und klingt
         // in ca. 0,3 s ab (World.cpp); warmweißes Eigenleuchten, so stark wie
         // in den Optionen eingestellt.
@@ -1559,6 +1561,22 @@ void World::Draw(const Camera3D& cam) const {
         const float f = a.hitFlash;
         g_assets.Draw(a.model, a.pos, a.yaw, a.scale, Color{200, 190, 180, 255}, Vector3{0.6f * f, 0.3f * f, 0.08f * f});
     }
+    // --- Schlachtkarte: Großkampfschiffe (Battle.cpp) und Container -------------
+    // Alien-Großkampfschiffe violett getönt (ihre Schwachstellen leuchten
+    // weiter unten), zerstörte sind schon weg. Container der Container-Mission
+    // nur für den Auftraggeber, sie treiben langsam schaukelnd.
+    for (const Capital& c : capitals) {
+        if ((c.alien && c.WeakLeft() == 0) || Dist2D(c.pos, focus) > cullR + c.r) continue;
+        g_assets.Draw(c.model, c.pos, c.yaw, c.scale, c.alien ? Color{200, 170, 255, 255} : WHITE);
+    }
+    static const int containerModel = g_assets.Id(cfg::CONTAINER_MODEL);
+    for (const CargoPod& pod : pods) {
+        if (pod.owner != me.id || Dist2D(pod.pos, focus) > cullR) continue;
+        const float ph = static_cast<float>(pod.id);
+        const Vector3 at{pod.pos.x, pod.pos.y - 1.2f + (pod.towed ? 0.0f : 0.2f * sinf(time * 0.9f + ph)), pod.pos.z};
+        g_assets.Draw(containerModel, TRS(at, pod.yaw, pod.towed ? 0.0f : 0.15f * sinf(time * 0.6f + ph), 0.0f, cfg::CONTAINER_SCALE),
+                      Color{210, 190, 255, 255});
+    }
 
     // --- Lagerstätten -----------------------------------------------------------
     // Nur entdeckte Lagerstätten sind sichtbar. Einzelspieler: der eigene
@@ -1705,7 +1723,7 @@ void World::Draw(const Camera3D& cam) const {
             DrawGroundRing(s.pos, 1.7f, 1.95f, Color{110, 240, 170, 130}, 32, ringY);
         else if (s.faction == Faction::Pirate || s.hostileToPlayer)
             DrawGroundRing(s.pos, 1.7f, 1.95f, Color{255, 70, 60, 150}, 32, ringY);
-        else if (s.kind == ShipKind::Convoy)   // Frachter des Konvois (Mission)
+        else if (s.kind == ShipKind::Convoy || s.kind == ShipKind::Ally)   // Frachter des Konvois (Mission), verbündete Jäger
             DrawGroundRing(s.pos, 1.7f, 1.95f, Color{150, 255, 120, 140}, 32, ringY);
         else
             DrawGroundRing(s.pos, 1.7f, 1.9f, Color{120, 200, 255, 100}, 32, ringY);
@@ -1778,7 +1796,37 @@ void World::Draw(const Camera3D& cam) const {
         if (Dist2D(w.pos, focus) > cullR) continue;
         float pulse = 0.6f + 0.4f * sinf(time * 3.0f + w.id);
         DrawBeam(w.pos, 8.0f, 0.3f, Color{220, 140, 40, static_cast<unsigned char>(70 * pulse)});
-        DrawGroundRing(w.pos, 3.0f, 3.4f, Color{255, 170, 60, static_cast<unsigned char>(120 * pulse)}, 40);
+        DrawGroundRing(w.pos, 3.0f, 3.4f, Color{255, 170, 60, static_cast<unsigned char>(120 * pulse)}, 40, orbit ? w.pos.y : 0.12f);
+    }
+    // Schlachtkarte: Schwachstellen der Alien-Großkampfschiffe leuchten rot
+    // (pulsierend, bei einem Treffer heller), mit Ring auf ihrer Höhe
+    for (const Capital& c : capitals) {
+        if (!c.alien || Dist2D(c.pos, focus) > cullR + c.r) continue;
+        for (int k = 0; k < cfg::BATTLE_WEAK_POINTS; ++k) {
+            const WeakPoint& wp = c.weak[k];
+            if (wp.hp <= 0.0f) continue;
+            const float pulse = 0.6f + 0.4f * sinf(time * 4.0f + static_cast<float>(k) * 1.7f);
+            const float glow = std::min(1.0f, pulse + wp.hitFlash);
+            const Vector3 at{c.pos.x + wp.off.x, cfg::SHIP_ALTITUDE - 0.6f, c.pos.z + wp.off.z};
+            DrawSphereEx(at, 1.3f, 8, 12, Color{255, 90, 60, static_cast<unsigned char>(150 * glow)});
+            DrawSphereEx(at, 0.6f, 6, 10, Color{255, 220, 180, static_cast<unsigned char>(230 * glow)});
+            DrawGroundRing(at, 2.2f, 2.6f, Color{255, 110, 80, static_cast<unsigned char>(110 * pulse)}, 32, at.y - 0.5f);
+        }
+    }
+    // Container der eigenen Mission: gelbe Lichtsäule und Ring, solange er
+    // treibt; angekoppelt ein hellblauer Strahl vom Schiff (wie der Traktorstrahl)
+    for (const CargoPod& pod : pods) {
+        if (pod.owner != me.id || Dist2D(pod.pos, focus) > cullR) continue;
+        if (pod.towed) {
+            if (player.dead || player.hidden) continue;
+            const float tw = 0.1f + 0.04f * sinf(time * 14.0f);
+            const Vector3 from{player.pos.x, player.pos.y - 0.3f, player.pos.z};
+            DrawCylinderEx(from, pod.pos, tw, tw * 2.2f, 8, Color{120, 200, 255, 150});
+            continue;
+        }
+        const float pulse = 0.6f + 0.4f * sinf(time * 4.0f + static_cast<float>(pod.id));
+        DrawBeam({pod.pos.x, pod.pos.y - 3.0f, pod.pos.z}, 10.0f, 0.3f, Color{230, 200, 40, static_cast<unsigned char>(80 * pulse)});
+        DrawGroundRing(pod.pos, 2.8f, 3.2f, Color{255, 225, 60, static_cast<unsigned char>(140 * pulse)}, 40, pod.pos.y);
     }
     // Personen: gelbe Lichtsäule und Bodenring (gelb wie auf der Minikarte);
     // Rettungskapseln im All: Säule durch die Kapsel, Ring auf ihrer Höhe

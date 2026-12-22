@@ -229,10 +229,12 @@ float WrapAngle(float a) {
 Faction FactionOf(ShipKind k) {
     switch (k) {
         case ShipKind::Player:
-        case ShipKind::Convoy: return Faction::Player;
+        case ShipKind::Convoy:
+        case ShipKind::Ally: return Faction::Player;
         case ShipKind::Pirate:
         case ShipKind::Elite:
-        case ShipKind::Boss: return Faction::Pirate;
+        case ShipKind::Boss:
+        case ShipKind::Freighter: return Faction::Pirate;
         case ShipKind::Miner: return Faction::Neutral;
     }
     return Faction::Neutral;

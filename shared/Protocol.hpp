@@ -100,6 +100,8 @@ namespace net {
 // Version 23: Seitlich fliegen (InputRecord::strafe auch im Schiff).
 // Version 24: Skilltree in der Werft (DockAction UnlockSkills/BuySkill, SnapMe::skillTree/
 //             skills/comboN/comboT), Traktorstrahl (SnapWreck::y: gezogene Wracks schweben).
+//             Missionsart Container (MissionType 6), daher verschieben sich die
+//             allgemeinen Funksprüche (cfg::CUE_NEWSTART).
 constexpr uint16_t PROTOCOL_VERSION = 24;
 constexpr uint16_t DEFAULT_PORT = 7777;
 

@@ -16,6 +16,9 @@
 //   orbitgoal 1                           im All schon einmal 100.000: Kartenwechsel frei (fehlt sonst)
 //   alien <Schild> <Zeit s>               Alien-Station, dritte Karte der Piloten (statt orbit); 0 Schild = neue Station
 //   aliengoal 1                           Alien-Station schon einmal besiegt: Wechsel zu allen drei Karten frei
+//   battle <n> {<x> <HP 1..4>}*n          Schlachtkarte, vierte Karte der Piloten (statt orbit/alien): die noch
+//                                         stehenden Alien-Großkampfschiffe mit den Schwachstellen; 0 = Schlacht gewonnen
+//   battlegoal 1                          Schlachtkarte schon einmal gewonnen: Wechsel zu allen vier Karten frei
 //   balance <Kontostand>
 //   delivered <insgesamt abgeliefert>     bestimmt die Ausbaustufe der Stationen
 //   upgrades <Tempo> <Panzerung> <Waffe> <Laderaum> <Kanonen>   Stufen 0..5 (Kanonen 0..2; fehlt in alten Spielständen)
@@ -133,7 +136,18 @@ static bool WriteSaveFile(const std::string& file, const World& w) {
     f << kMagic << ' ' << kVersion << '\n';
     f << "seed " << w.seed << '\n';
     if (!w.mapFile.empty()) f << "map " << w.mapFile << '\n';
-    if (w.alien) f << "alien " << (w.spaceStations.empty() ? 0.0f : w.stationHp) << ' ' << w.alienT << '\n';
+    if (w.battle) {
+        int n = 0;
+        for (const Capital& c : w.capitals) n += c.alien && c.WeakLeft() > 0 ? 1 : 0;
+        f << "battle " << n;
+        for (const Capital& c : w.capitals) {
+            if (!c.alien || c.WeakLeft() == 0) continue;
+            f << ' ' << c.pos.x;
+            for (const WeakPoint& wp : c.weak) f << ' ' << wp.hp;
+        }
+        f << '\n';
+    }
+    else if (w.alien) f << "alien " << (w.spaceStations.empty() ? 0.0f : w.stationHp) << ' ' << w.alienT << '\n';
     else if (w.orbit) f << "orbit " << (w.spaceStations.empty() ? 0.0f : w.stationHp) << ' ' << w.stationVariant << '\n';
     f << "balance " << me.balance << '\n';
     f << "delivered " << w.totalDelivered << '\n';
@@ -141,6 +155,7 @@ static bool WriteSaveFile(const std::string& file, const World& w) {
     f << "lives " << me.lives << '\n';
     if (me.orbitGoal) f << "orbitgoal 1\n";
     if (me.alienGoal) f << "aliengoal 1\n";
+    if (me.battleGoal) f << "battlegoal 1\n";
     // Skilltree des Piloten: skills Stufe je Fähigkeit (cfg::Skill)
     if (me.skillTree) {
         f << "skilltree 1\nskills";
@@ -259,7 +274,7 @@ bool LoadGame(World& w) {
     std::getline(f, line);
     unsigned int seed = 1;
     std::string mapFile;
-    bool orbit = false, alien = false;   // alien: Alien-Station (gilt auch als orbit)
+    bool orbit = false, alien = false, battle = false;   // alien: Alien-Station, battle: Schlachtkarte (gelten auch als orbit)
     // Erst Seed und Karte lesen, damit die Mondoberfläche identisch erzeugt wird
     std::streampos start = f.tellg();
     while (std::getline(f, line)) {
@@ -270,11 +285,13 @@ bool LoadGame(World& w) {
         else if (key == "map") ls >> mapFile;
         else if (key == "orbit") orbit = true;
         else if (key == "alien") orbit = alien = true;
+        else if (key == "battle") orbit = battle = true;
     }
     // Ab hier wird w verändert. NewGame setzt die Welt komplett zurück
     // (*this = World{}), also sind auch Wracks und Geschosse leer.
     // Weltraumkarte der Piloten: deren Kulisse statt der Mondoberfläche.
-    if (alien) w.NewAlien(seed, 0);
+    if (battle) w.NewBattle(seed, 0);
+    else if (alien) w.NewAlien(seed, 0);
     else if (orbit) w.NewOrbit(seed, 0);
     else w.NewGame(seed, false);
     // Eigene Karte wieder einsetzen. Wurde die Datei inzwischen gelöscht,
@@ -306,6 +323,7 @@ bool LoadGame(World& w) {
         if (key == "balance") ls >> me.balance;
         else if (key == "orbitgoal") { int v = 0; ls >> v; me.orbitGoal = v != 0; }
         else if (key == "aliengoal") { int v = 0; ls >> v; me.alienGoal = v != 0; }
+        else if (key == "battlegoal") { int v = 0; ls >> v; me.battleGoal = v != 0; }
         else if (key == "skilltree") { int v = 0; ls >> v; me.skillTree = v != 0; }
         else if (key == "skills") {
             // fehlende Werte (älterer Spielstand mit weniger Fähigkeiten) bleiben 0
@@ -314,6 +332,32 @@ bool LoadGame(World& w) {
                 if (!(ls >> v)) break;
                 me.skills[k] = std::clamp(v, 0, cfg::SKILL_MAX[k]);
             }
+        }
+        else if (key == "battle") {
+            // NewBattle hat alle drei Alien-Großkampfschiffe neu gesetzt:
+            // nur die gespeicherten behalten (an ihrem x erkannt), mit ihren
+            // Schwachstellen. Keins mehr: Die Schlacht war gewonnen, gleich
+            // kommt eine neue.
+            int n = 0;
+            ls >> n;
+            std::vector<int> keep;
+            for (int i = 0; i < n; ++i) {
+                float x = 0.0f, hp[cfg::BATTLE_WEAK_POINTS] = {};
+                ls >> x;
+                for (float& h : hp) ls >> h;
+                for (int k = 0; k < static_cast<int>(w.capitals.size()); ++k) {
+                    Capital& c = w.capitals[static_cast<size_t>(k)];
+                    if (!c.alien || fabsf(c.pos.x - x) > 1.0f) continue;
+                    for (int j = 0; j < cfg::BATTLE_WEAK_POINTS; ++j) c.weak[j].hp = std::clamp(hp[j], 0.0f, c.weak[j].maxHp);
+                    if (c.WeakLeft() > 0) keep.push_back(c.id);
+                }
+            }
+            w.capitals.erase(std::remove_if(w.capitals.begin(), w.capitals.end(),
+                                            [&](const Capital& c) {
+                                                return c.alien && std::find(keep.begin(), keep.end(), c.id) == keep.end();
+                                            }),
+                             w.capitals.end());
+            if (keep.empty()) w.battleDownT = cfg::BATTLE_RESPAWN;
         }
         else if (key == "alien") {
             // Neue Station, dann Schild und Zeit wie gespeichert (0 Schild:
@@ -399,23 +443,25 @@ bool LoadGame(World& w) {
             ls >> wr.id >> wr.pos.x >> wr.pos.z >> wr.yaw >> wr.tilt >> v >> wr.amount >> wr.initial >> wr.age;
             wr.model = ShipModel(w, v);
             // gleiche Höhe wie beim Entstehen eines Wracks (World::Update,
-            // Aufschlag): liegt knapp über dem Boden
-            wr.pos.y = 0.15f;
+            // Aufschlag): liegt knapp über dem Boden (Schlachtkarte: Trümmer im All)
+            wr.pos.y = w.WreckRestY();
             w.wrecks.push_back(wr);
         } else if (key == "ship") {
             int kind = 0, v = 0, hostile = 0, hidden = 0;
             Ship s;
             ls >> kind >> v >> s.pos.x >> s.pos.z >> s.yaw >> s.hp >> s.maxHp >> s.maxSpeed >> s.damage >>
                 s.fireInterval >> s.cargo >> s.cargoMax >> hostile >> hidden;
-            // Nur fremde Schiffe (ShipKind 1 = Pirat, 2 = Elite, 3 = Händler).
+            // Nur fremde Schiffe (ShipKind 1 = Pirat, 2 = Elite, 3 = Händler;
+            // Schlachtkarte auch 6 = verbündeter Jäger, sein Modell steht fest).
             // Ein zweites Spielerschiff (0) oder Unsinn wird ignoriert.
-            if (kind < 1 || kind > 3) continue;
+            const bool ally = kind == static_cast<int>(ShipKind::Ally) && w.battle;
+            if ((kind < 1 || kind > 3) && !ally) continue;
             // MakeShip liefert ein vollständiges Schiff dieser Art (Fraktion,
             // Wendigkeit, neue ID ab nextId ...); danach werden die
             // gespeicherten Werte darübergeschrieben. MakeShip würfelt dabei
             // Modell und Werte aus – das ist egal, sie werden ja ersetzt.
             Ship base = w.MakeShip(static_cast<ShipKind>(kind), s.pos);
-            base.model = ShipModel(w, v);
+            if (!ally) base.model = ShipModel(w, v);
             base.yaw = s.yaw;
             base.hp = s.hp;
             base.maxHp = s.maxHp;
@@ -428,7 +474,7 @@ bool LoadGame(World& w) {
             // Der KI-Zustand wird nicht gespeichert. Neu beginnen mit dem
             // Grundverhalten: Piraten streifen umher, Händler fliegen zur
             // nächsten Lagerstätte (shared/Ai.cpp).
-            base.ai = base.faction == Faction::Pirate ? AiState::Wander : AiState::GoMine;
+            base.ai = base.faction == Faction::Pirate || ally ? AiState::Wander : AiState::GoMine;
             // Ein Händler, der beim Speichern in einer Station angedockt war
             // (unsichtbar), wartet noch 3 s und fliegt dann wieder los. Seine
             // Station ist nicht gespeichert; die KI nimmt dann die nächste
