@@ -336,8 +336,8 @@ glimmen.
     Mission gescheitert (ein Einschlag kostet ein Zehntel der Struktur).
   - *Versorgungsfrachter eskortieren* (10.000 Punkte): drei Frachter fliegen vom Trägerschiff zur
     Raumstation, unterwegs greifen zwei Piratenwellen an.
-  - *Container kapern* (15.000 Punkte, auch auf der Schlachtkarte, braucht die Traktor-Kupplung,
-    vorerst nur im Einzelspieler): einen Alien-Frachter (rot auf dem Radar) mit drei Begleitern
+  - *Container kapern* (15.000 Punkte, auch auf der Schlachtkarte, braucht die Traktor-Kupplung):
+    einen Alien-Frachter (rot auf dem Radar) mit drei Begleitern
     abschießen, den treibenden Container (gelb) mit F ankoppeln und langsamer zu einem
     Trägerschiff schleppen.
 - **Kampf:** Leertaste feuert 2 Schuss pro Sekunde mit je 10 Schaden. Dein Schild hat zu Beginn
@@ -376,8 +376,8 @@ glimmen.
   Im Süden liegt nur ein Trägerschiff: reparieren (Reiter *Schiff*) und Kartenwechsel (Reiter
   *Karte*), kein Schiffswechsel. Die besiegte Station bringt 100.000 Punkte, aufgeteilt nach dem
   Schaden; nach einer Minute kommt eine neue.
-- **Schlachtkarte** (vorerst nur im Einzelspieler): Der erste Sieg über die Alien-Station führt mit
-  *Weiter zur Schlachtkarte* auf die vierte Karte (der Kontostand bleibt). Das Feld ist größer als
+- **Schlachtkarte**: Der erste Sieg über die Alien-Station führt mit *Weiter zur Schlachtkarte*
+  (im Mehrspieler sofort) auf die vierte Karte (der Kontostand bleibt). Das Feld ist größer als
   die Weltraumkarte, die Front liegt in der Mitte. Im Norden stehen drei **Alien-Großkampfschiffe**
   mit je vier rot leuchtenden **Schwachstellen**: Treffer dort zählen voll, Treffer am Rumpf nur zu
   einem Viertel. Jede zerstörte Schwachstelle bringt 5.000 Punkte und Trümmer; sind alle vier weg,

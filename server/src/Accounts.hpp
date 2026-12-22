@@ -111,11 +111,13 @@ struct PlayerProgress {
     bool hasPos = false;
     float posX = 0.0f, posZ = 0.0f, yaw = 0.0f;
     uint32_t posSeed = 0;
-    // Pilot auf der Weltraumkarte (100.000 auf dem Mond geschafft, 1) oder bei
-    // der Alien-Station (2): beim nächsten Anmelden geht es dort weiter
+    // Pilot auf der Weltraumkarte (100.000 auf dem Mond geschafft, 1), bei
+    // der Alien-Station (2) oder auf der Schlachtkarte (3): beim nächsten
+    // Anmelden geht es dort weiter
     int orbit = 0;
     bool orbitGoal = false;   // im All schon einmal 100.000: Kartenwechsel frei (PlayerState::orbitGoal)
     bool alienGoal = false;   // Alien-Station schon einmal besiegt (PlayerState::alienGoal)
+    bool battleGoal = false;  // Schlacht schon einmal gewonnen (PlayerState::battleGoal)
     // Skilltree des Piloten (PlayerState::skillTree/skills)
     bool skillTree = false;
     int skills[cfg::SK_COUNT] = {0, 0, 0, 0, 0};   // Stufen 0..cfg::SKILL_MAX

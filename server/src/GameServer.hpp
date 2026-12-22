@@ -31,7 +31,9 @@
 //     (100.000) erreicht, fliegt in einer gemeinsamen zweiten Welt weiter
 //     (orbit_), bis alle Leben verbraucht sind. Ohne Spieler wird sie aufgelöst.
 //     Das Ziel im All führt zur Alien-Station (shared/AlienStation.cpp), einer
-//     dritten gemeinsamen Welt (alien_), bis sie einmal besiegt ist.
+//     dritten gemeinsamen Welt (alien_), bis sie einmal besiegt ist. Der Sieg
+//     dort führt zur Schlachtkarte (shared/Battle.cpp, battle_), solange die
+//     Schlacht noch nicht einmal gewonnen ist.
 //   - Veröffentlicht jede Sekunde einen Statusbericht für die Webseite und
 //     übernimmt dort geänderte Einstellungen (SharedState).
 //
@@ -317,16 +319,16 @@ private:
     Instance* InstanceOf(int playerId);
     const Instance* InstanceOf(int playerId) const;
     const World& WorldOf(int playerId) const;            // Instanzwelt, Weltraumkarte oder world_
-    // --- Weltraumkarte (orbit_) und Alien-Station (alien_) der Piloten ---
+    // --- Weltraumkarte (orbit_), Alien-Station (alien_) und Schlachtkarte (battle_) der Piloten ---
     // Ein Spieler steht mit Konto und Schiff in genau einer Welt: world_
-    // (Mond), orbit_ oder alien_. HomeOf liefert die Welt, in der er steht.
-    // map wie World::PilotMap: 1 Weltraumkarte, 2 Alien-Station.
-    World* OrbitOf(int playerId);                        // orbit_ oder alien_, wenn der Spieler dort ist, sonst nullptr
+    // (Mond), orbit_, alien_ oder battle_. HomeOf liefert die Welt, in der er steht.
+    // map wie World::PilotMap: 1 Weltraumkarte, 2 Alien-Station, 3 Schlachtkarte.
+    World* OrbitOf(int playerId);                        // orbit_, alien_ oder battle_, wenn der Spieler dort ist, sonst nullptr
     const World* OrbitOf(int playerId) const;
     World& HomeOf(int playerId);
     const World& HomeOf(int playerId) const;
-    World& OrbitWorld(int map = 1);                      // orbit_ bzw. alien_, bei Bedarf neu angelegt (NewOrbit/NewAlien)
-    void EnterOrbit(Client& c, int map = 1);             // Ziel erreicht oder Kartenwechsel: Spieler wechselt ins All bzw. zur Alien-Station
+    World& OrbitWorld(int map = 1);                      // orbit_, alien_ bzw. battle_, bei Bedarf neu angelegt (NewOrbit/NewAlien/NewBattle)
+    void EnterOrbit(Client& c, int map = 1);             // Ziel erreicht oder Kartenwechsel: Spieler wechselt ins All, zur Alien-Station bzw. Schlachtkarte
     void LeaveOrbit(Client& c, bool lost);               // alle Leben verbraucht (lost) oder Kartenwechsel: zurück auf den Mond
     void SendOrbitStart(Client& c);
     // Weltraumkarte und Alien-Station rechnen, Ereignisse verteilen,
@@ -436,6 +438,7 @@ private:
     std::vector<Instance> instances_;   // laufende Einsätze auf Einsatzkarten
     std::unique_ptr<World> orbit_;      // Weltraumkarte der Piloten (nullptr, solange niemand dort ist)
     std::unique_ptr<World> alien_;      // Alien-Station, dritte Karte der Piloten (ebenso)
+    std::unique_ptr<World> battle_;     // Schlachtkarte, vierte Karte der Piloten (ebenso)
     int missionMapsRev_ = 0;            // zählt hoch, wenn sich die heute wählbaren Einsatzkarten ändern
     std::vector<std::string> missionFiles_;   // heute wählbare Einsatzkarten (Dateien), Reihenfolge wie net::MissionMapsMsg
     std::string missionDay_;            // Tag, für den missionFiles_ gilt (JJJJ-MM-TT, Ortszeit)

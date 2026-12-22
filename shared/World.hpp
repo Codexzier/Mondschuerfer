@@ -1091,6 +1091,7 @@ public:
     float alienT = 0.0f;
     std::vector<std::pair<int, float>> alienDamage;
     float alienGunT = 0.0f;
+    bool alienWon = false;   // Server: Station gerade besiegt (AlienStationDown), weiter zur Schlachtkarte
     // Schlachtkarte, vierte Karte der Piloten (NewBattle, Battle.cpp):
     // Großkampfschiffe beider Seiten, Container der Container-Mission,
     // Restzeit bis zur neuen Schlacht (> 0: gewonnen) und Takt der

@@ -695,6 +695,7 @@ void MultiplayerScreen::ReadGameInput(float dt, ShipInput& held, bool& scan, boo
         interact = in.interact;
         return;
     }
+    controls_.fieldHalf = w.fieldHalf;   // Mausziel bis zum Rand (Schlachtkarte größer)
     const FlightInput fi = controls_.Read(w.Player(), cam_, dt);
     held = fi.held;
     scan = fi.scan;
@@ -1397,7 +1398,7 @@ void MultiplayerScreen::DrawPlaying() {
         if (req.buyShip >= 0)
             net_.SendDockAction(net::DockActionType::BuyShip, static_cast<uint8_t>(req.buyShip | (req.tradeIn ? 0x80 : 0)));
         if (req.switchShip >= 0) net_.SendDockAction(net::DockActionType::SwitchShip, static_cast<uint8_t>(req.switchShip));
-        // SwitchMap: Zielkarte (0 Mond, 1 All, 2 Alien-Station)
+        // SwitchMap: Zielkarte (0 Mond, 1 All, 2 Alien-Station, 3 Schlachtkarte)
         if (req.switchMap >= 0) net_.SendDockAction(net::DockActionType::SwitchMap, static_cast<uint8_t>(req.switchMap));
         if (req.acceptMission >= 0)
             net_.SendDockAction(net::DockActionType::AcceptMission, static_cast<uint8_t>(req.acceptMission));
