@@ -171,6 +171,10 @@ bool ClientConfig::Load() {
             const std::string v = Clean(value, 8);
             if (v == "1") tankSteering = true;
             else if (v == "0") tankSteering = false;
+        } else if (key == "ad_strafe") {
+            const std::string v = Clean(value, 8);
+            if (v == "1") adStrafe = true;
+            else if (v == "0") adStrafe = false;
         } else if (key == "ground_stones") {
             const std::string v = Clean(value, 8);
             if (v == "0" || v == "1" || v == "2") groundStones = std::stoi(v);
@@ -212,6 +216,7 @@ bool ClientConfig::Save() {
     f << "hit_flash " << FormatVolume(hitFlash) << '\n';
     f << "pixel_look " << pixelLook << '\n';
     f << "tank_steering " << (tankSteering ? 1 : 0) << '\n';
+    f << "ad_strafe " << (adStrafe ? 1 : 0) << '\n';
     f << "ground_stones " << groundStones << '\n';
     f << "enemy_bars " << (enemyBars ? 1 : 0) << '\n';
     f << "space_dust " << spaceDust << '\n';

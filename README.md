@@ -119,8 +119,9 @@ den **Optionen**.
 | Taste | Aktion |
 |---|---|
 | W / S oder ↑ / ↓ | Schub vorwärts / bremsen, rückwärts |
-| A / D | Seitlich fliegen (die Nase bleibt in ihrer Richtung) |
-| Y / X oder ← / → | Drehen (links / rechts; auf einer US-Tastatur Z / X) |
+| A / D | Drehen (Standard) bzw. seitlich fliegen (Optionen → Steuerung → *A/D seitlich*) |
+| Y / X | Seitlich fliegen, die Nase bleibt in ihrer Richtung (Standard) bzw. drehen; auf einer US-Tastatur Z / X |
+| ← / → | Drehen |
 | Leertaste | Schießen (2 Schuss pro Sekunde) |
 | E | Scanner an / aus |
 | F | Abbauen (an Lagerstätte oder Wrack) / Andocken (an Station) / Person bzw. Rettungskapsel einsammeln (Mission) |
@@ -603,6 +604,8 @@ und setzen später an derselben Stelle fort.
   1 min (Standard), 2 min oder 5 min. Danach verblassen sie; „Aus“ spart am meisten Leistung.
 
 *Steuerung*
+- A/D seitlich an / aus: welches Tastenpaar im Flug dreht (aus = A / D drehen, Y / X seitlich,
+  Standard; an = A / D seitlich, Y / X drehen). ← / → drehen immer, der Controller bleibt gleich.
 - Tank-Steuerung an / aus: wie der linke Stick des Controllers lenkt (aus = Flugrichtung im Bild,
   an = vor / zurück fliegen und links / rechts drehen, siehe oben).
 - HP-Balken an / aus: Schild über den Gegnern zu Fuß (Standard an).

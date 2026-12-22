@@ -121,15 +121,20 @@ FlightInput PilotControls::Read(const Ship& ship, const Camera3D& cam, float dt)
     //   IsKeyDown    true, solange die Taste gehalten wird  -> Schub, Drehen, Feuer
     //   IsKeyPressed true nur in dem einen Frame, in dem sie heruntergeht
     //                -> Scanner und Interagieren sollen pro Druck genau einmal passieren.
-    // A/D fliegen seitlich, gedreht wird mit Y/X oder ←/→. raylib meldet die
-    // Lage der Taste wie auf einer US-Tastatur: KEY_Z ist die Taste links
-    // neben X, auf einer deutschen Tastatur also Y.
+    // Drehen und seitlich fliegen teilen sich A/D und Y/X; welches Paar was
+    // tut, wählt die Zeile "A/D seitlich" in den Optionen (Standard aus:
+    // A/D drehen, Y/X seitlich). ←/→ drehen immer. raylib meldet die Lage
+    // der Taste wie auf einer US-Tastatur: KEY_Z ist die Taste links neben X,
+    // auf einer deutschen Tastatur also Y.
+    const bool adStrafe = g_clientConfig.adStrafe;
+    const bool keyA = IsKeyDown(KEY_A), keyD = IsKeyDown(KEY_D);
+    const bool keyY = IsKeyDown(KEY_Z), keyX = IsKeyDown(KEY_X);
     const bool kUp = IsKeyDown(KEY_W) || IsKeyDown(KEY_UP);
     const bool kDown = IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN);
-    const bool kLeft = IsKeyDown(KEY_Z) || IsKeyDown(KEY_LEFT);
-    const bool kRight = IsKeyDown(KEY_X) || IsKeyDown(KEY_RIGHT);
-    const bool kSideL = IsKeyDown(KEY_A);
-    const bool kSideR = IsKeyDown(KEY_D);
+    const bool kLeft = (adStrafe ? keyY : keyA) || IsKeyDown(KEY_LEFT);
+    const bool kRight = (adStrafe ? keyX : keyD) || IsKeyDown(KEY_RIGHT);
+    const bool kSideL = adStrafe ? keyA : keyY;
+    const bool kSideR = adStrafe ? keyD : keyX;
     if (kUp) in.thrust += 1.0f;
     if (kDown) in.thrust -= 1.0f;
     if (kLeft) in.turn += 1.0f;
@@ -451,7 +456,9 @@ std::vector<HelpRow> HelpRows(Device d, bool foot) {
                     {"Rechter Stick", "Zoom"},        {"Options", "Pause"}};
         case Device::KeyboardMouse:
         default:
-            return {{"W / S", "Schub / Bremsen"},  {"A / D", "Seitlich"},  {"Y / X", "Drehen"},
+            return {{"W / S", "Schub / Bremsen"},
+                    {"A / D", g_clientConfig.adStrafe ? "Seitlich" : "Drehen"},
+                    {"Y / X", g_clientConfig.adStrafe ? "Drehen" : "Seitlich"},
                     {"Linksklick", "Hinfliegen (halten: folgen)"},
                     {"Leertaste", "Schießen"},       {"E", "Scanner an/aus"}, {"F", "Abbauen / Andocken"},
                     {"Mausrad", "Zoom"},             {"ESC", "Pause"},  {"M", "Ton an/aus"}};
