@@ -553,7 +553,7 @@ indem man eine feste Einheit wählt und rundet. Die Funktionen stehen in
 
 | Funktion | Größe | Einheit | Bereich | Genauigkeit |
 |---|---|---|---|---|
-| `QPos` / `DPos` | `int16_t` (2 Byte) | 1 cm | ±327,67 m | ±0,5 cm |
+| `QPos` / `DPos` | `int16_t` (2 Byte) | 2 cm | ±655,34 m | ±1 cm |
 | `QVel` / `DVel` | `int16_t` | 1 cm/s | ±327,67 m/s | ±0,5 cm/s |
 | `QAngle` / `DAngle` | `uint16_t` | 2π/65536 rad | ganzer Kreis | ±0,003° |
 | `QHeight` / `DHeight` | `uint8_t` (1 Byte) | 5 cm | 0 … 12,75 m | ±2,5 cm |
@@ -562,16 +562,17 @@ indem man eine feste Einheit wählt und rundet. Die Funktionen stehen in
 Beispiele, mit dem echten Code nachgerechnet:
 
 ```
-Position x = 123,456 m   ->  QPos:   round(123,456 · 100) = 12346   ->  DPos:   123,46 m    (Fehler 0,4 cm)
-Position z = -87,3 m     ->  QPos:   -8730                          ->          -87,30 m
+Position x = 123,456 m   ->  QPos:   round(123,456 · 50) = 6173     ->  DPos:   123,46 m    (Fehler 0,4 cm)
+Position z = -87,3 m     ->  QPos:   -4365                          ->          -87,30 m
 Drehwinkel = 1,0 rad     ->  QAngle: round(1,0 / 2π · 65536) = 10430 ->  DAngle: 0,999964 rad
 Drehwinkel = -0,5 rad    ->  QAngle: erst auf 0..2π: 5,7832 -> 60321 ->  DAngle: -0,499982 rad
 Höhe y = 2,53 m          ->  QHeight: round(2,53 · 20) = 51          ->  DHeight: 2,55 m
 Schild 73 %              ->  QUnit:  round(0,73 · 255) = 186         ->  DUnit:  0,7294
 ```
 
-Werte außerhalb des Bereichs werden begrenzt (`ClampRound`), nicht „umgeklappt“. Die Karte reicht
-von −150 bis +150, passt also bequem in ±327 m.
+Werte außerhalb des Bereichs werden begrenzt (`ClampRound`), nicht „umgeklappt“. Die Mondkarte reicht
+von −150 bis +150, die Schlachtkarte von −450 bis +450, beide passen in ±655 m. Die Teile einer
+Karte (`MapData`) gehen weiter auf 1 cm genau übers Netz, weil Server und Client mit ihnen Kollisionen rechnen.
 
 Was das bringt, für ein Schiff im Snapshot (gemessen mit `net::Encode`):
 

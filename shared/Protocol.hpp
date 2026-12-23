@@ -102,7 +102,10 @@ namespace net {
 //             skills/comboN/comboT), Traktorstrahl (SnapWreck::y: gezogene Wracks schweben).
 //             Missionsart Container (MissionType 6), daher verschieben sich die
 //             allgemeinen Funksprüche (cfg::CUE_NEWSTART).
-constexpr uint16_t PROTOCOL_VERSION = 24;
+// Version 25: Schlachtkarte, vierte Karte der Piloten (OrbitStart::map 3, ShipKind
+//             Ally/Freighter, Snapshot::battleDownT/capitals, SnapMe::battleGoal/
+//             missionLeg, Trümmer der Schwachstellen als Modellvariante).
+constexpr uint16_t PROTOCOL_VERSION = 25;
 constexpr uint16_t DEFAULT_PORT = 7777;
 
 constexpr int TICK_RATE = 30;                    // Simulationsschritte pro Sekunde (Server und Vorhersage)
@@ -259,7 +262,7 @@ inline uint8_t PeekType(const uint8_t* data, size_t len) { return len > 0 ? data
 // ---------------------------------------------------------------------------
 // Quantisierung: Gleitkommazahlen <-> kleine Ganzzahlen
 // ---------------------------------------------------------------------------
-int16_t QPos(float v);            // Position in cm (±327 m)
+int16_t QPos(float v);            // Position in 2-cm-Schritten (±655 m)
 float DPos(int16_t q);
 int16_t QVel(float v);            // Geschwindigkeit in cm/s (±327 m/s)
 float DVel(int16_t q);
@@ -315,7 +318,7 @@ struct InputMsg {
 };
 
 // SwitchMap: Reiter "Karte", Wechsel zur Zielkarte param (0 Mond, 1 Weltraumkarte,
-// 2 Alien-Station; World::CanSwitchMap). UnlockSkills: Skilltree freischalten
+// 2 Alien-Station, 3 Schlachtkarte; World::CanSwitchMap). UnlockSkills: Skilltree freischalten
 // (Werft), BuySkill: nächste Stufe der Fähigkeit param (cfg::Skill).
 enum class DockActionType : uint8_t { Undock = 0, Repair = 1, BuyUpgrade = 2, BuyShip = 3, SwitchShip = 4, AcceptMission = 5, SwitchMap = 6,
                                       UnlockSkills = 7, BuySkill = 8 };
@@ -494,6 +497,7 @@ struct SnapMe {
     bool mining = false;
     bool orbitGoal = false;       // im All schon einmal 100.000: Kartenwechsel frei (PlayerState::orbitGoal)
     bool alienGoal = false;       // Alien-Station schon einmal besiegt (PlayerState::alienGoal)
+    bool battleGoal = false;      // Schlacht schon einmal gewonnen (PlayerState::battleGoal)
     bool skillTree = false;       // Skilltree freigeschaltet (PlayerState::skillTree)
     uint8_t skills[cfg::SK_COUNT] = {0, 0, 0, 0, 0};   // Stufe je Fähigkeit (cfg::Skill)
     uint8_t comboN = 0;           // Combo-Kette: Abschüsse (PlayerState::comboN)
@@ -516,6 +520,7 @@ struct SnapMe {
     // Funkspruch (PlayerState::cue, -1 = keiner) mit Restzeit.
     int8_t missionType = -1;
     uint8_t missionProgress = 0, missionGoal = 0, missionAlive = 0;
+    uint8_t missionLeg = 0;       // Abschnitt (Mission::leg, Container: 0 Frachter, 1 ankoppeln, 2 schleppen)
     std::vector<uint8_t> offers;
     struct Marker {
         uint8_t kind = 0;         // MissionMarker::kind
@@ -613,6 +618,15 @@ struct SnapAsteroid {
     float hitFlash = 0;
 };
 
+// Alien-Großkampfschiff der Schlachtkarte (Capital). Lage und Schwachstellen
+// legt der Client wie der Server an (World::PlaceCapitals); x sagt, welches
+// der drei es ist. Zerstörte fehlen, die verbündeten werden nicht geschickt.
+struct SnapCapital {
+    float x = 0;
+    float weakHp[cfg::BATTLE_WEAK_POINTS] = {};      // Schild der Schwachstellen 0..1
+    float weakFlash[cfg::BATTLE_WEAK_POINTS] = {};   // Treffer-Aufleuchten 0..1
+};
+
 struct SnapshotMsg {
     uint32_t tick = 0;
     float serverTime = 0;
@@ -632,6 +646,10 @@ struct SnapshotMsg {
     uint8_t stationVariant = 0;   // 0 station-a, 1 station-b, 2 Alien-Station
     float alienT = 0;             // Alien-Station: verbleibende Zeit in Sekunden (World::alienT)
     std::vector<SnapAsteroid> asteroids;
+    // Schlachtkarte: Restzeit bis zur neuen Schlacht (World::battleDownT) und
+    // die Alien-Großkampfschiffe (höchstens cfg::BATTLE_CAPITALS)
+    float battleDownT = 0;
+    std::vector<SnapCapital> capitals;
 };
 
 struct NetDeposit {
@@ -843,14 +861,15 @@ struct InstanceEndMsg {
     uint32_t tick = 0;
 };
 
-// Ein Pilot fliegt auf der Weltraumkarte weiter (World::NewOrbit mit Seed)
-// oder bei der Alien-Station (map 2, World::NewAlien): Snapshots bis
+// Ein Pilot fliegt auf der Weltraumkarte weiter (World::NewOrbit mit Seed),
+// bei der Alien-Station (map 2, World::NewAlien) oder auf der Schlachtkarte
+// (map 3, World::NewBattle): Snapshots bis
 // einschließlich tick gehören noch zur vorigen Karte. Zurück zum Mond geht es
 // mit InstanceEnd.
 struct OrbitStartMsg {
     uint32_t tick = 0;
     uint32_t seed = 0;
-    uint8_t map = 1;              // World::PilotMap: 1 Weltraumkarte, 2 Alien-Station
+    uint8_t map = 1;              // World::PilotMap: 1 Weltraumkarte, 2 Alien-Station, 3 Schlachtkarte
 };
 
 // ---------------------------------------------------------------------------
@@ -927,8 +946,9 @@ struct ModelIds {
     int crystalSmall, crystalA, crystalB;
     // Alle Schiffsmodelle in fester Reihenfolge: die sieben oben, danach die
     // übrigen aus ShipModelNames (Spielerschiffe können jedes davon haben),
-    // zuletzt die Modelle der Piraten im All (cfg::ORBIT_PIRATE_MODEL) und des
-    // Alien-Mutterschiffs (cfg::ORBIT_BOSS_MODEL).
+    // zuletzt die Modelle der Piraten im All (cfg::ORBIT_PIRATE_MODEL), des
+    // Alien-Mutterschiffs (cfg::ORBIT_BOSS_MODEL) und der Trümmer einer
+    // Schwachstelle (Schlachtkarte, nur als Wrack).
     std::vector<int> ships;
 };
 ModelIds DefaultModelIds();                           // dieselben Modelle wie World::ResolveModels

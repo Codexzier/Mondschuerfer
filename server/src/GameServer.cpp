@@ -1592,7 +1592,7 @@ void GameServer::HandleDockAction(Client& c, const net::DockActionMsg& m) {
             break;
         case net::DockActionType::SwitchMap:
             // Reiter "Karte": zur Zielkarte param (0 Mond, 1 Weltraumkarte,
-            // 2 Alien-Station) mit demselben Kontostand. Danach sind ps und
+            // 2 Alien-Station, 3 Schlachtkarte) mit demselben Kontostand. Danach sind ps und
             // st ungültig (der Spieler zieht um).
             if (!w.CanSwitchMap(*ps, m.param)) break;
             if (m.param == 0) LeaveOrbit(c, false);
@@ -2307,24 +2307,28 @@ const World& GameServer::WorldOf(int playerId) const {
 // Explosion (alle Kontostände 0) gelten für alle Piloten im All. Das Ziel im
 // All ist wieder ein Eintrag in die Bestenliste; danach geht es zur
 // Alien-Station (alien_, World::NewAlien), bis man sie einmal besiegt hat
-// (PlayerState::alienGoal), dann im All weiter. Sind alle Leben verbraucht (Fortschritt von vorn), geht es zurück auf den
+// (PlayerState::alienGoal), dann im All weiter. Der Sieg dort führt zur
+// Schlachtkarte (battle_, World::NewBattle), bis man dort einmal gewonnen hat
+// (PlayerState::battleGoal). Sind alle Leben verbraucht (Fortschritt von vorn), geht es zurück auf den
 // Mond. Wer im All schon einmal das Ziel erreicht hat (PlayerState::orbitGoal),
 // wechselt angedockt an der Handelsstation bzw. am Trägerschiff frei zwischen
 // beiden Karten (DockAction SwitchMap), mit demselben Kontostand; das Ziel auf
 // dem Mond führt dann nicht mehr ins All. Zur Alien-Station und von ihr weg
-// geht es so erst, wenn man sie einmal besiegt hat (World::MapUnlocked). Die Clients bauen ihre Spiegelwelt
+// geht es so erst, wenn man sie einmal besiegt hat, ebenso zur Schlachtkarte
+// (World::MapUnlocked). Die Clients bauen ihre Spiegelwelt
 // mit OrbitStart bzw. InstanceEnd um.
 // ===========================================================================
 World* GameServer::OrbitOf(int playerId) {
     if (playerId < 0) return nullptr;
-    for (World* w : {orbit_.get(), alien_.get()})
+    for (World* w : {orbit_.get(), alien_.get(), battle_.get()})
         if (w && w->FindPlayer(playerId)) return w;
     return nullptr;
 }
 
 const World* GameServer::OrbitOf(int playerId) const {
     if (playerId < 0) return nullptr;
-    for (const World* w : {static_cast<const World*>(orbit_.get()), static_cast<const World*>(alien_.get())})
+    for (const World* w : {static_cast<const World*>(orbit_.get()), static_cast<const World*>(alien_.get()),
+                           static_cast<const World*>(battle_.get())})
         if (w && w->FindPlayer(playerId)) return w;
     return nullptr;
 }
@@ -2340,18 +2344,27 @@ const World& GameServer::HomeOf(int playerId) const {
 }
 
 World& GameServer::OrbitWorld(int map) {
-    std::unique_ptr<World>& slot = map == 2 ? alien_ : orbit_;
+    std::unique_ptr<World>& slot = map == 3 ? battle_ : map == 2 ? alien_ : orbit_;
     if (slot) return *slot;
     slot = std::make_unique<World>();
     World& w = *slot;
-    if (map == 2) w.NewAlien(RandomSeed(), world_.totalDelivered);
+    if (map == 3) w.NewBattle(RandomSeed(), world_.totalDelivered);
+    else if (map == 2) w.NewAlien(RandomSeed(), world_.totalDelivered);
     else w.NewOrbit(RandomSeed(), world_.totalDelivered);
     w.isServer = true;
     w.settings = settings_;
     w.players.clear();   // Platzhalter des Einzelspielers
     w.ships.clear();
-    for (int i = 0; i < settings_.enemyShips; ++i) w.SpawnPirate();
-    Log(map == 2 ? "Die Alien-Station der Piloten ist eröffnet" : "Die Weltraumkarte der Piloten ist eröffnet");
+    if (map == 3) {
+        // Schlachtkarte: feste Flottenstärke wie im Einzelspieler (cfg::BATTLE_ALIENS/ALLIES)
+        for (int i = 0; i < cfg::BATTLE_ALIENS; ++i) w.SpawnPirate();
+        for (int i = 0; i < cfg::BATTLE_ALLIES; ++i) w.SpawnAlly();
+    } else {
+        for (int i = 0; i < settings_.enemyShips; ++i) w.SpawnPirate();
+    }
+    Log(map == 3   ? "Die Schlachtkarte der Piloten ist eröffnet"
+        : map == 2 ? "Die Alien-Station der Piloten ist eröffnet"
+                   : "Die Weltraumkarte der Piloten ist eröffnet");
     return w;
 }
 
@@ -2367,8 +2380,9 @@ void GameServer::SendOrbitStart(Client& c) {
 
 // Aus DistributeWorldEvents (nach ++tick_): Der Snapshot dieses Schritts
 // zeigt schon die Weltraumkarte und wird vom Client verworfen (tick).
-// Ebenso aus DistributeOrbitEvents (Ziel im All, weiter zur Alien-Station)
-// und dem Kartenwechsel: von jeder Welt aus in orbit_ (map 1) bzw. alien_ (map 2).
+// Ebenso aus DistributeOrbitEvents (Ziel im All, weiter zur Alien-Station;
+// Sieg an der Alien-Station, weiter zur Schlachtkarte) und dem Kartenwechsel:
+// von jeder Welt aus in orbit_ (map 1), alien_ (map 2) bzw. battle_ (map 3).
 void GameServer::EnterOrbit(Client& c, int map) {
     World& from = HomeOf(c.playerId);
     PlayerState* ps = from.FindPlayer(c.playerId);
@@ -2383,16 +2397,16 @@ void GameServer::EnterOrbit(Client& c, int map) {
     c.lastShipId = op.shipId;
     c.lastDeaths = op.deaths;
     if (const Ship* s = o.PlayerShip(op)) c.lastPos = s->pos;
-    if (map == 2) {
+    if (map == 3) {
+        o.Notify(op, "Schlachtkarte! Zerstöre die drei Alien-Großkampfschiffe im Norden.", Color{215, 140, 255, 255});
+        o.Notify(op, "Triff ihre leuchtenden Schwachstellen. Trümmer verkaufst du am Trägerschiff.", Color{200, 220, 255, 255});
+    } else if (map == 2) {
         o.Notify(op, "Die Aliens haben eine Raumstation im Norden! Besiege sie in 20 Minuten.", Color{215, 140, 255, 255});
         o.Notify(op, "Alien-Schiffe erholen sich, Tarnschiffe sieht man nur als leichte Krümmung.", Color{200, 220, 255, 255});
     } else {
         o.Notify(op, "Willkommen im All! Beschütze die Raumstation vor Asteroiden.", Color{150, 230, 255, 255});
         o.Notify(op, "Punkte gibt es nur für abgeschossene Piraten. Ziel: 100.000.", Color{200, 220, 255, 255});
     }
-    FlushEvents(c);   // Ziel, Fanfare und Meldungen von vorher kommen noch vor dem Wechsel an
-    o.Notify(op, "Willkommen im All! Beschütze die Raumstation vor Asteroiden.", Color{150, 230, 255, 255});
-    o.Notify(op, "Punkte gibt es nur für abgeschossene Piraten. Ziel: 100.000.", Color{200, 220, 255, 255});
     // Funkspruch: zum ersten Mal "Willkommen im All", nach dem Ziel im All
     // (Kartenwechsel) "Willkommen zurück im All"
     op.cue = op.orbitGoal ? cfg::CUE_ORBIT_RETURN : cfg::CUE_ORBIT_NEWSTART;
@@ -2401,7 +2415,8 @@ void GameServer::EnterOrbit(Client& c, int map) {
     SendOrbitStart(c);
     SendDepositsNow(c);   // keine Kristalle im All (leere Liste)
     StoreProgress(c);
-    Log(Fmt("%s fliegt jetzt %s (%d Pilot(en) dort)", c.name.c_str(), map == 2 ? "bei der Alien-Station" : "auf der Weltraumkarte",
+    Log(Fmt("%s fliegt jetzt %s (%d Pilot(en) dort)", c.name.c_str(),
+            map == 3 ? "auf der Schlachtkarte" : map == 2 ? "bei der Alien-Station" : "auf der Weltraumkarte",
             static_cast<int>(o.players.size())));
 }
 
@@ -2431,7 +2446,7 @@ void GameServer::LeaveOrbit(Client& c, bool lost) {
 }
 
 void GameServer::UpdateOrbitWorld() {
-    for (std::unique_ptr<World>* slot : {&orbit_, &alien_}) {
+    for (std::unique_ptr<World>* slot : {&orbit_, &alien_, &battle_}) {
         if (!*slot) continue;
         World& w = **slot;
         // Alle Leben verbraucht (World::ResetProgress, PlayerState::progressLost):
@@ -2450,16 +2465,19 @@ void GameServer::UpdateOrbitWorld() {
         if (w.time > 20000.0f) w.time -= 6000.0f * PI;   // wie bei world_ (Step)
         DistributeOrbitEvents(w);
         if (!w.players.empty()) continue;
-        const bool alien = w.alien;
+        const int map = w.PilotMap();
         slot->reset();
-        Log(alien ? "Die Alien-Station ist leer und wird aufgelöst" : "Die Weltraumkarte ist leer und wird aufgelöst");
+        Log(map == 3   ? "Die Schlachtkarte ist leer und wird aufgelöst"
+            : map == 2 ? "Die Alien-Station ist leer und wird aufgelöst"
+                       : "Die Weltraumkarte ist leer und wird aufgelöst");
     }
 }
 
-// Wie DistributeWorldEvents, nur für die Piloten im All bzw. bei der
-// Alien-Station: Töne und Effekte in Hörweite, Meldungen, Ziel erreicht
-// (im All weiter zur Alien-Station, bis sie einmal besiegt ist), neues
-// Schiff, Absturz.
+// Wie DistributeWorldEvents, nur für die Piloten im All, bei der
+// Alien-Station bzw. auf der Schlachtkarte: Töne und Effekte in Hörweite,
+// Meldungen, Ziel erreicht (im All weiter zur Alien-Station, bis sie einmal
+// besiegt ist; nach dem Sieg dort weiter zur Schlachtkarte, bis die Schlacht
+// einmal gewonnen ist), neues Schiff, Absturz.
 void GameServer::DistributeOrbitEvents(World& w) {
     struct View {
         Client* c;
@@ -2509,13 +2527,21 @@ void GameServer::DistributeOrbitEvents(World& w) {
     for (PlayerState& ps : w.players) ps.outbox.clear();
 
     bool anyGoal = false, anyCrash = false;
-    std::vector<Client*> toAlien;
+    std::vector<Client*> toAlien, toBattle;
     for (const GoalEvent& g : w.goals) {
         AnnounceGoal(w, g);
         anyGoal = true;
-        if (w.alien) continue;
+        if (w.alien || w.battle) continue;
         for (View& v : views)
             if (v.ps->id == g.playerId && !v.ps->alienGoal && !v.c->isBot) toAlien.push_back(v.c);
+    }
+    // Alien-Station besiegt (World::alienWon): Wer die Schlacht noch nicht
+    // gewonnen hat, fliegt weiter zur Schlachtkarte (wie der Siegesbildschirm
+    // im Einzelspieler)
+    if (w.alienWon) {
+        w.alienWon = false;
+        for (View& v : views)
+            if (!v.ps->battleGoal && !v.c->isBot) toBattle.push_back(v.c);
     }
     for (View& v : views) {
         Client& c = *v.c;
@@ -2531,8 +2557,9 @@ void GameServer::DistributeOrbitEvents(World& w) {
             anyCrash = true;
             Log(c.name + " ist im All abgestürzt");
         }
-        // Alien-Station besiegt (World::AlienStationDown): Kartenwechsel gleich sichern
-        if (v.ps->alienGoal && c.account && !c.account->progress.alienGoal) {
+        // Alien-Station besiegt (World::AlienStationDown) bzw. Schlacht
+        // gewonnen (World::BattleWon): Kartenwechsel gleich sichern
+        if (c.account && ((v.ps->alienGoal && !c.account->progress.alienGoal) || (v.ps->battleGoal && !c.account->progress.battleGoal))) {
             StoreProgress(c);
             anyCrash = true;   // Konten speichern
         }
@@ -2544,7 +2571,8 @@ void GameServer::DistributeOrbitEvents(World& w) {
     w.goals.clear();
     // Erst jetzt umziehen: RemovePlayer verschiebt w.players (die Zeiger in views oben)
     for (Client* c : toAlien) EnterOrbit(*c, 2);
-    if (!toAlien.empty()) accounts_.SaveAccounts();
+    for (Client* c : toBattle) EnterOrbit(*c, 3);
+    if (!toAlien.empty() || !toBattle.empty()) accounts_.SaveAccounts();
 }
 
 void GameServer::HandleLeave(Client& c) {
@@ -2884,6 +2912,7 @@ net::SnapshotMsg GameServer::MakeSnapshot(const Client& c) const {
         e.mining = ps->mining;
         e.orbitGoal = ps->orbitGoal;
         e.alienGoal = ps->alienGoal;
+        e.battleGoal = ps->battleGoal;
         e.skillTree = ps->skillTree;
         for (int k = 0; k < cfg::SK_COUNT; ++k) e.skills[k] = static_cast<uint8_t>(std::clamp(ps->skills[k], 0, cfg::SKILL_MAX[k]));
         e.comboN = static_cast<uint8_t>(std::clamp(ps->comboN, 0, 255));
@@ -2905,6 +2934,7 @@ net::SnapshotMsg GameServer::MakeSnapshot(const Client& c) const {
             e.missionProgress = static_cast<uint8_t>(std::clamp(mi->progress, 0, 255));
             e.missionGoal = static_cast<uint8_t>(std::clamp(mi->goal, 0, 255));
             e.missionAlive = static_cast<uint8_t>(std::clamp(mi->alive, 0, 255));
+            e.missionLeg = static_cast<uint8_t>(std::clamp(mi->leg, 0, 255));
         }
         for (const Mission& mi : home.missions)
             if (mi.owner < 0 && e.offers.size() < static_cast<size_t>(limits::MAX_MISSIONS))
@@ -3099,7 +3129,7 @@ net::SnapshotMsg GameServer::MakeSnapshot(const Client& c) const {
         }
     }
 
-    // --- Weltraumkarte und Alien-Station der Piloten: Raumstation und alle Asteroiden ---
+    // --- Weltraumkarte, Alien-Station und Schlachtkarte der Piloten: Raumstation, Asteroiden, Großkampfschiffe ---
     if (w.orbit) {
         m.hasOrbit = true;
         m.stationHp = w.spaceStations.empty() ? 0.0f : w.stationHp;
@@ -3125,6 +3155,20 @@ net::SnapshotMsg GameServer::MakeSnapshot(const Client& c) const {
             sa.hpFrac = a.maxHp > 0.0f ? std::clamp(a.hp / a.maxHp, 0.0f, 1.0f) : 0.0f;
             sa.hitFlash = a.hitFlash;
             m.asteroids.push_back(sa);
+        }
+        // Schlachtkarte: Restzeit bis zur neuen Schlacht, Schwachstellen der Alien-Großkampfschiffe
+        m.battleDownT = w.battleDownT;
+        for (const Capital& c : w.capitals) {
+            if (!c.alien || c.WeakLeft() == 0 || m.capitals.size() >= static_cast<size_t>(cfg::BATTLE_CAPITALS)) continue;
+            net::SnapCapital sc;
+            sc.x = c.pos.x;
+            for (int k = 0; k < cfg::BATTLE_WEAK_POINTS; ++k) {
+                // noch nicht zerstört: mindestens eine Stufe (QUnit), sonst verschwände sie beim Client zu früh
+                const WeakPoint& wp = c.weak[k];
+                sc.weakHp[k] = wp.hp > 0.0f && wp.maxHp > 0.0f ? std::clamp(wp.hp / wp.maxHp, 1.0f / 255.0f, 1.0f) : 0.0f;
+                sc.weakFlash[k] = wp.hitFlash;
+            }
+            m.capitals.push_back(sc);
         }
     }
     return m;
@@ -3162,9 +3206,11 @@ net::PlayersMsg GameServer::MakePlayers() const {
     m.totalDelivered = world_.totalDelivered;
     m.spectators = static_cast<uint8_t>(std::min(255, SpectatorsOnline()));
     m.maxPlayers = static_cast<uint8_t>(settings_.maxPlayers);
-    m.players.reserve(world_.players.size() + (orbit_ ? orbit_->players.size() : 0) + (alien_ ? alien_->players.size() : 0));
-    // Mond, Weltraumkarte und Alien-Station
-    for (const World* w : {&world_, static_cast<const World*>(orbit_.get()), static_cast<const World*>(alien_.get())}) {
+    m.players.reserve(world_.players.size() + (orbit_ ? orbit_->players.size() : 0) + (alien_ ? alien_->players.size() : 0) +
+                      (battle_ ? battle_->players.size() : 0));
+    // Mond, Weltraumkarte, Alien-Station und Schlachtkarte
+    for (const World* w : {&world_, static_cast<const World*>(orbit_.get()), static_cast<const World*>(alien_.get()),
+                           static_cast<const World*>(battle_.get())}) {
         if (!w) continue;
         for (const PlayerState& ps : w->players) {
             net::PlayerEntry e;
@@ -3383,6 +3429,7 @@ void GameServer::RestoreProgress(PlayerState& ps, const PlayerProgress& p) {
     ps.goals = std::max(0, p.goals);
     ps.orbitGoal = p.orbitGoal;
     ps.alienGoal = p.alienGoal;
+    ps.battleGoal = p.battleGoal;
     ps.skillTree = p.skillTree;
     for (int k = 0; k < cfg::SK_COUNT; ++k) ps.skills[k] = std::clamp(p.skills[k], 0, cfg::SKILL_MAX[k]);
     ps.lastRole = p.role == 1 ? PlayerRole::Trooper : PlayerRole::Pilot;   // Vorauswahl der Rollenwahl
@@ -3445,6 +3492,7 @@ PlayerProgress GameServer::CaptureProgress(const PlayerState& ps) const {
     p.goals = ps.goals;
     p.orbitGoal = ps.orbitGoal;
     p.alienGoal = ps.alienGoal;
+    p.battleGoal = ps.battleGoal;
     p.skillTree = ps.skillTree;
     for (int k = 0; k < cfg::SK_COUNT; ++k) p.skills[k] = ps.skills[k];
     p.role = static_cast<int>(ps.role);
@@ -3487,8 +3535,8 @@ void GameServer::ApplySettings(const GameSettings& s) {
     if (old.fpsMode && !s.fpsMode) EndFpsMode();
     // Laufende Einsatzkarten übernehmen Friendly Fire, Bodenpiraten usw. sofort
     for (Instance& in : instances_) in.world->settings = s;
-    // Weltraumkarte und Alien-Station: Gegnerzahl, Schiffe ... (werden nicht neu aufgebaut)
-    for (World* o : {orbit_.get(), alien_.get()})
+    // Weltraumkarte, Alien-Station und Schlachtkarte: Gegnerzahl, Schiffe ... (werden nicht neu aufgebaut)
+    for (World* o : {orbit_.get(), alien_.get(), battle_.get()})
         if (o) o->settings = s;
     if (rebuild) {
         RebuildWorld();
@@ -3511,9 +3559,9 @@ void GameServer::ApplyShipsRequest() {
     accounts_.SaveShips(s.ships);
     settings_.ships = s.ships;
     world_.settings.ships = s.ships;
-    for (World* o : {orbit_.get(), alien_.get()})
+    for (World* o : {orbit_.get(), alien_.get(), battle_.get()})
         if (o) o->settings.ships = s.ships;
-    for (World* w : {&world_, orbit_.get(), alien_.get()}) {
+    for (World* w : {&world_, orbit_.get(), alien_.get(), battle_.get()}) {
         if (!w) continue;
         for (PlayerState& ps : w->players) {
             w->ApplyUpgrades(ps, false);

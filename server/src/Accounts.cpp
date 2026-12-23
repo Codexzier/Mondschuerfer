@@ -556,9 +556,10 @@ bool Accounts::Load(std::string& error) {
             else if (k == "sgReturns") ParseInt(v, p.sgReturns, 0, 1000000000);
             else if (k == "sgDowns") ParseInt(v, p.sgDowns, 0, 1000000000);
             else if (k == "lives") ParseInt(v, p.lives, 1, limits::MAX_LIVES);
-            else if (k == "orbit") p.orbit = v == "2" ? 2 : v == "1" ? 1 : 0;
+            else if (k == "orbit") p.orbit = v == "3" ? 3 : v == "2" ? 2 : v == "1" ? 1 : 0;
             else if (k == "orbitGoal") p.orbitGoal = v == "1";
             else if (k == "alienGoal") p.alienGoal = v == "1";
+            else if (k == "battleGoal") p.battleGoal = v == "1";
             else if (k == "skillTree") p.skillTree = v == "1";
             else if (k == "skills") {
                 // "3,1,0,0,2" -> Stufe je Fähigkeit (cfg::Skill), auf 0..SKILL_MAX begrenzt
@@ -824,9 +825,10 @@ void Accounts::SaveAccounts() {
                " sgDowns=" + std::to_string(p.sgDowns);
         if (p.hasPos)
             out += " pos=" + NumText(p.posX) + "," + NumText(p.posZ) + "," + NumText(p.yaw) + "," + std::to_string(p.posSeed);
-        if (p.orbit > 0) out += p.orbit == 2 ? " orbit=2" : " orbit=1";
+        if (p.orbit > 0) out += " orbit=" + std::to_string(std::clamp(p.orbit, 1, 3));
         if (p.orbitGoal) out += " orbitGoal=1";
         if (p.alienGoal) out += " alienGoal=1";
+        if (p.battleGoal) out += " battleGoal=1";
         if (p.skillTree) {
             out += " skillTree=1 skills=";
             for (int sk = 0; sk < cfg::SK_COUNT; ++sk) out += (sk ? "," : "") + std::to_string(p.skills[sk]);

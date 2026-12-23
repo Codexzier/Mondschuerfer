@@ -257,6 +257,7 @@ void World::AlienStationDown() {
     }
     alienDamage.clear();
     wantAutosave = !isServer && !simulation;
+    alienWon = isServer;   // Mehrspieler: GameServer::DistributeOrbitEvents holt ab
     // Einzelspieler: Solange die Schlachtkarte noch nicht gewonnen ist, endet
     // die Runde mit dem Siegesbildschirm ("Weiter zur Schlachtkarte", main.cpp)
     if (!isServer && !simulation && !players.empty() && !players[0].battleGoal && outcome == Outcome::None) {

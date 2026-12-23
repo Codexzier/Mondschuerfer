@@ -223,10 +223,11 @@ T ClampRound(float v, float lo, float hi) {
 }
 } // namespace
 
-// Position (x oder z) in Zentimetern als int16: Auflösung 1 cm, Bereich
-// ±327,67 Einheiten. Die Karte reicht nur von -150 bis +150.
-int16_t QPos(float v) { return ClampRound<int16_t>(v * 100.0f, -32767.0f, 32767.0f); }
-float DPos(int16_t q) { return static_cast<float>(q) / 100.0f; }
+// Position (x oder z) in 2-cm-Schritten als int16: Bereich ±655,34
+// Einheiten. Die Mondkarte reicht von -150 bis +150, die Schlachtkarte von
+// -450 bis +450 (cfg::BATTLE_HALF).
+int16_t QPos(float v) { return ClampRound<int16_t>(v * 50.0f, -32767.0f, 32767.0f); }
+float DPos(int16_t q) { return static_cast<float>(q) / 50.0f; }
 // Geschwindigkeit in cm/s: Auflösung 0,01, Bereich ±327 Einheiten/s
 // (Geschosse sind mit ~70/s die schnellsten Objekte).
 int16_t QVel(float v) { return ClampRound<int16_t>(v * 100.0f, -32767.0f, 32767.0f); }
@@ -357,7 +358,14 @@ void ReadSettings(Reader& r, GameSettings& s) {
 // Karte (GameMap ohne author): Name, Kartenart, Thema, Kantenlänge, Boden,
 // Himmel (Version 10), Anzahl, je Teil 10 Bytes:
 //   Segment-Nummer (Stelle in MapSegments(), dort nur hinten anfügen!),
-//   x/z in cm (QPos), Drehung (QAngle), Größe in Tausendsteln, Höhe in dm.
+//   x/z in cm (QMapPos), Drehung (QAngle), Größe in Tausendsteln, Höhe in dm.
+// Die Teile bleiben auf 1 cm genau (feiner als QPos), weil Server und Client
+// mit ihnen dieselben Kollisionen rechnen.
+namespace {
+int16_t QMapPos(float v) { return ClampRound<int16_t>(v * 100.0f, -32767.0f, 32767.0f); }
+float DMapPos(int16_t q) { return static_cast<float>(q) / 100.0f; }
+} // namespace
+
 void WriteMap(Writer& w, const GameMap& m) {
     w.Str(m.name);
     w.U8(static_cast<uint8_t>(m.kind));
@@ -373,8 +381,8 @@ void WriteMap(Writer& w, const GameMap& m) {
         size_t seg = 0;
         while (seg < segs.size() && p.model != segs[seg].model) ++seg;
         w.U8(static_cast<uint8_t>(seg));   // unbekannt = segs.size(): der Empfänger verwirft die Karte
-        w.I16(QPos(p.x));
-        w.I16(QPos(p.z));
+        w.I16(QMapPos(p.x));
+        w.I16(QMapPos(p.z));
         w.U16(QAngle(p.yaw));
         w.U16(ClampRound<uint16_t>(p.scale * 1000.0f, 0.0f, 65535.0f));
         w.U8(ClampRound<uint8_t>(p.lift * 10.0f, 0.0f, 255.0f));
@@ -411,8 +419,8 @@ bool ReadMap(Reader& r, GameMap& m) {
         const uint8_t seg = r.U8();
         if (seg >= segs.size()) return false;
         p.model = segs[seg].model;
-        p.x = DPos(r.I16());
-        p.z = DPos(r.I16());
+        p.x = DMapPos(r.I16());
+        p.z = DMapPos(r.I16());
         p.yaw = DAngle(r.U16());
         p.scale = static_cast<float>(r.U16()) / 1000.0f;
         p.lift = static_cast<float>(r.U8()) / 10.0f;
@@ -793,7 +801,8 @@ std::vector<uint8_t> Encode(const SnapshotMsg& m) {
         // Mehrere Ja/Nein-Werte in EINEM Byte ("Bitfeld"): Bit 0 (Wert 1) =
         // stürzt ab, Bit 1 (2) = Scanner an, Bit 2 (4) = baut ab, Bit 3 (8)
         // = Kartenwechsel frei, Bit 4 (16) = Alien-Station besiegt, Bit 5
-        // (32) = Skilltree frei. Decode prüft jedes Bit mit "flags & Wert".
+        // (32) = Skilltree frei, Bit 6 (64) = Schlacht gewonnen. Decode prüft
+        // jedes Bit mit "flags & Wert".
         uint8_t flags = 0;
         if (e.crashing) flags |= 1;
         if (e.scanOn) flags |= 2;
@@ -801,6 +810,7 @@ std::vector<uint8_t> Encode(const SnapshotMsg& m) {
         if (e.orbitGoal) flags |= 8;
         if (e.alienGoal) flags |= 16;
         if (e.skillTree) flags |= 32;
+        if (e.battleGoal) flags |= 64;
         w.U8(flags);
         w.I32(e.cargo);
         w.I32(e.cargoMax);
@@ -835,6 +845,7 @@ std::vector<uint8_t> Encode(const SnapshotMsg& m) {
             w.U8(e.missionProgress);
             w.U8(e.missionGoal);
             w.U8(e.missionAlive);
+            w.U8(e.missionLeg);
         }
         const size_t no = std::min<size_t>(e.offers.size(), limits::MAX_MISSIONS);
         w.U8(static_cast<uint8_t>(no));
@@ -1010,6 +1021,15 @@ std::vector<uint8_t> Encode(const SnapshotMsg& m) {
             w.U8(QUnit(a.hpFrac));
             w.U8(QUnit(a.hitFlash));
         }
+        w.F32(m.battleDownT);
+        const size_t nc = std::min<size_t>(m.capitals.size(), cfg::BATTLE_CAPITALS);
+        w.U8(static_cast<uint8_t>(nc));
+        for (size_t i = 0; i < nc; ++i) {
+            const SnapCapital& c = m.capitals[i];
+            w.I16(QPos(c.x));
+            for (float h : c.weakHp) w.U8(QUnit(h));
+            for (float f : c.weakFlash) w.U8(QUnit(f));
+        }
     }
     return w.buf;
 }
@@ -1042,6 +1062,7 @@ bool Decode(Reader& r, SnapshotMsg& m) {
         e.orbitGoal = (flags & 8) != 0;
         e.alienGoal = (flags & 16) != 0;
         e.skillTree = (flags & 32) != 0;
+        e.battleGoal = (flags & 64) != 0;
         e.cargo = r.I32();
         e.cargoMax = r.I32();
         e.balance = r.I64();
@@ -1075,6 +1096,7 @@ bool Decode(Reader& r, SnapshotMsg& m) {
             e.missionProgress = r.U8();
             e.missionGoal = r.U8();
             e.missionAlive = r.U8();
+            e.missionLeg = r.U8();
         }
         const uint8_t no = r.U8();
         if (no > limits::MAX_MISSIONS) return false;
@@ -1242,6 +1264,7 @@ bool Decode(Reader& r, SnapshotMsg& m) {
     }
     m.hasOrbit = r.U8() != 0;
     m.asteroids.clear();
+    m.capitals.clear();
     if (m.hasOrbit) {
         m.stationHp = r.F32();
         m.stationMaxHp = r.F32();
@@ -1265,6 +1288,15 @@ bool Decode(Reader& r, SnapshotMsg& m) {
             a.hpFrac = DUnit(r.U8());
             a.hitFlash = DUnit(r.U8());
             m.asteroids.push_back(a);
+        }
+        m.battleDownT = r.F32();
+        const uint8_t nc = r.U8();
+        if (nc > cfg::BATTLE_CAPITALS) return false;
+        m.capitals.assign(nc, SnapCapital{});
+        for (SnapCapital& c : m.capitals) {
+            c.x = DPos(r.I16());
+            for (float& h : c.weakHp) h = DUnit(r.U8());
+            for (float& f : c.weakFlash) f = DUnit(r.U8());
         }
     }
     return r.ok();
@@ -1835,6 +1867,7 @@ ModelIds DefaultModelIds() {
     }
     m.ships.push_back(ModelId(cfg::ORBIT_PIRATE_MODEL));   // Piraten im All (World::NewOrbit)
     m.ships.push_back(ModelId(cfg::ORBIT_BOSS_MODEL));     // Alien-Mutterschiff (World::MakeShip)
+    m.ships.push_back(ModelId("meteor_half"));              // Trümmer einer Schwachstelle (World::DamageWeakPoint)
     return m;
 }
 

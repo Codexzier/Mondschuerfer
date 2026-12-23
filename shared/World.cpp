@@ -717,12 +717,13 @@ void World::Update(float dt) {
         if (s.kind == ShipKind::Miner) ++miners;
     }
     // Weltraumkarte (Einzelspieler): feste Anzahl cfg::ORBIT_PIRATES,
-    // Alien-Station cfg::ALIEN_PIRATES, Schlachtkarte cfg::BATTLE_ALIENS.
-    int wantPirates = isServer ? settings.enemyShips
-                      : battle ? cfg::BATTLE_ALIENS
-                      : alien  ? cfg::ALIEN_PIRATES
-                      : orbit  ? cfg::ORBIT_PIRATES
-                               : std::min<int>(cfg::PIRATES_MAX, cfg::PIRATES_BASE + static_cast<int>(totalDelivered / 12000));
+    // Alien-Station cfg::ALIEN_PIRATES, Schlachtkarte cfg::BATTLE_ALIENS
+    // (auch auf dem Server: die Schlacht hängt nicht an der Schwierigkeit).
+    int wantPirates = battle     ? cfg::BATTLE_ALIENS
+                      : isServer ? settings.enemyShips
+                      : alien    ? cfg::ALIEN_PIRATES
+                      : orbit    ? cfg::ORBIT_PIRATES
+                                 : std::min<int>(cfg::PIRATES_MAX, cfg::PIRATES_BASE + static_cast<int>(totalDelivered / 12000));
     pirateSpawnT -= dt;
     if (!instance && pirates < wantPirates && pirateSpawnT <= 0.0f) {
         SpawnPirate();
@@ -1652,7 +1653,6 @@ Vector3 ClampToMap(Vector3 p, float margin, float half = cfg::WORLD_HALF) {
 bool World::MissionOnMap(int type) const {
     if (type < 0 || type >= cfg::MISSION_TYPE_COUNT) return false;
     const MissionType t = static_cast<MissionType>(type);
-    if (t == MissionType::Container && isServer) return false;   // Container gibt es vorerst nur im Einzelspieler
     if (battle) return t == MissionType::Capsules || t == MissionType::Container;
     return cfg::MISSIONS[type].orbit == orbit;
 }

@@ -1015,14 +1015,16 @@ void NetClient::Impl::HandleInstanceStart(const net::InstanceStartMsg& m) {
 // Der Pilot fliegt auf der Weltraumkarte weiter: Die Spiegelwelt wird wie
 // beim Server mit World::NewOrbit gebaut (Trägerschiff mit Werft und
 // Raumschiffsverkäufer in derselben Reihenfolge: dockedAt passt), bei der
-// Alien-Station (map 2) mit World::NewAlien. Raumstation und Asteroiden
-// kommen mit jedem Snapshot (ApplyOrbit).
+// Alien-Station (map 2) mit World::NewAlien, auf der Schlachtkarte (map 3)
+// mit World::NewBattle (Großkampfschiffe an denselben Stellen). Raumstation,
+// Asteroiden und Schwachstellen kommen mit jedem Snapshot (ApplyOrbit).
 void NetClient::Impl::HandleOrbitStart(const net::OrbitStartMsg& m) {
     if (!worldReady || state != NetState::Playing) return;
     const PlayerState me = world.Me();
     const GameSettings settings = world.settings;
     const float keepDrawRange = world.drawRange;
-    if (m.map == 2) world.NewAlien(m.seed, totalDelivered);
+    if (m.map == 3) world.NewBattle(m.seed, totalDelivered);
+    else if (m.map == 2) world.NewAlien(m.seed, totalDelivered);
     else world.NewOrbit(m.seed, totalDelivered);
     world.isMirror = true;
     world.settings = settings;
@@ -1037,8 +1039,36 @@ void NetClient::Impl::HandleOrbitStart(const net::OrbitStartMsg& m) {
 // Explodiert die Station, verschwindet sie bis zur neuen (anderes Modell).
 // Asteroiden fliegen zwischen zwei Snapshots mit ihrer Geschwindigkeit
 // weiter (NetClient::Update); ihre Drehung läuft lokal, damit sie nicht springt.
+// Schlachtkarte: keine Raumstation; die Alien-Großkampfschiffe legt der
+// Client wie der Server an (PlaceCapitals, nach einer neuen Schlacht wieder
+// alle drei), zerstörte fallen weg, die Schwachstellen kommen vom Server.
 void NetClient::Impl::ApplyOrbit(const net::SnapshotMsg& m) {
-    if (m.stationDownT > 0.0f) {
+    if (world.battle) {
+        world.battleDownT = m.battleDownT;
+        auto find = [&](float x) {
+            return std::find_if(world.capitals.begin(), world.capitals.end(),
+                                [&](const Capital& c) { return c.alien && std::fabs(c.pos.x - x) < 1.0f; });
+        };
+        bool missing = false;
+        for (const net::SnapCapital& sc : m.capitals) missing = missing || find(sc.x) == world.capitals.end();
+        if (missing) world.PlaceCapitals(false);
+        world.capitals.erase(std::remove_if(world.capitals.begin(), world.capitals.end(),
+                                            [&](const Capital& c) {
+                                                if (!c.alien) return false;
+                                                for (const net::SnapCapital& sc : m.capitals)
+                                                    if (std::fabs(c.pos.x - sc.x) < 1.0f) return false;
+                                                return true;
+                                            }),
+                             world.capitals.end());
+        for (const net::SnapCapital& sc : m.capitals) {
+            const auto it = find(sc.x);
+            if (it == world.capitals.end()) continue;
+            for (int k = 0; k < cfg::BATTLE_WEAK_POINTS; ++k) {
+                it->weak[k].hp = sc.weakHp[k] * it->weak[k].maxHp;
+                it->weak[k].hitFlash = sc.weakFlash[k];
+            }
+        }
+    } else if (m.stationDownT > 0.0f) {
         world.spaceStations.clear();
     } else if (world.spaceStations.empty() || world.stationVariant != m.stationVariant) {
         if (world.alien) {
@@ -1314,6 +1344,7 @@ void NetClient::Impl::ApplyMe(const net::SnapMe& me) {
     ps.mining = me.mining;
     ps.orbitGoal = me.orbitGoal;
     ps.alienGoal = me.alienGoal;
+    ps.battleGoal = me.battleGoal;
     ps.skillTree = me.skillTree;
     for (int k = 0; k < cfg::SK_COUNT; ++k) ps.skills[k] = std::min<int>(me.skills[k], cfg::SKILL_MAX[k]);
     ps.comboN = me.comboN;
@@ -1343,9 +1374,11 @@ void NetClient::Impl::ApplyMe(const net::SnapMe& me) {
         m.progress = me.missionProgress;
         m.goal = me.missionGoal;
         m.alive = me.missionAlive;
+        m.leg = me.missionLeg;
         world.missions.push_back(m);
         ps.mission = m.id;
     }
+    const bool container = me.missionType == static_cast<int8_t>(MissionType::Container);
     for (size_t i = 0; i < me.offers.size(); ++i) {
         if (me.offers[i] >= cfg::MISSION_TYPE_COUNT) continue;
         Mission m;
@@ -1359,7 +1392,7 @@ void NetClient::Impl::ApplyMe(const net::SnapMe& me) {
     world.persons.clear();
     for (const auto& mk : me.markers) {
         ps.markers.push_back({mk.kind, Vector3{mk.x, 0.0f, mk.z}});
-        if (mk.kind != 0) continue;
+        if (mk.kind != 0 || container) continue;   // Container: kein Rettungsfall, siehe unten
         Person pe;
         pe.id = static_cast<int>(world.persons.size()) + 1;
         pe.mission = ps.mission;
@@ -1370,6 +1403,35 @@ void NetClient::Impl::ApplyMe(const net::SnapMe& me) {
         if (world.orbit) pe.model = pe.id % 2 == 1 ? world.mdl.capsuleA : world.mdl.capsuleB;
         else pe.model = pe.id % 2 == 1 ? world.mdl.astronautA : world.mdl.astronautB;
         world.persons.push_back(pe);
+    }
+    // Container-Mission: den eigenen Container nachbauen (nur Anzeige und
+    // Hinweis "ankoppeln"). Er treibt an seiner Markierung; angekoppelt
+    // (Abschnitt 2) zieht UpdateOwnDisplay ihn hinter dem Schiff her.
+    std::vector<CargoPod> oldPods;
+    oldPods.swap(world.pods);
+    if (container && me.missionLeg >= 1) {
+        CargoPod pod;
+        pod.id = 1;
+        pod.mission = ps.mission;
+        pod.owner = ps.id;
+        pod.towed = me.missionLeg >= 2;
+        bool atMarker = false;
+        for (const auto& mk : me.markers)
+            if (mk.kind == 0) {
+                pod.pos = Vector3{mk.x, cfg::BATTLE_WRECK_Y, mk.z};
+                atMarker = true;
+            }
+        if (!atMarker) {
+            const Ship& own = world.ships[0];
+            const Vector3 fwd = ForwardFromYaw(own.yaw);
+            pod.pos = Vector3{own.pos.x - fwd.x * cfg::CONTAINER_TOW_DIST, cfg::BATTLE_WRECK_Y, own.pos.z - fwd.z * cfg::CONTAINER_TOW_DIST};
+            pod.yaw = own.yaw;
+            if (!oldPods.empty() && oldPods[0].towed) {
+                pod.pos = oldPods[0].pos;
+                pod.yaw = oldPods[0].yaw;
+            }
+        }
+        world.pods.push_back(pod);
     }
     ps.cue = me.cue;
     ps.cueT = me.cue >= 0 ? me.cueT : 0.0f;
@@ -1431,6 +1493,8 @@ void NetClient::Impl::ApplyMe(const net::SnapMe& me) {
     pred.crashing = me.crashing;
     pred.docked = ps.dockedAt >= 0;
     pred.mining = false;   // eigener Abbaustrahl wird aus Me().mining gezeichnet
+    // Container angekoppelt: langsamer wie beim Server (World::UpdateContainerMission)
+    pred.towSpeed = container && me.missionLeg >= 2 ? cfg::CONTAINER_TOW_SPEED : 1.0f;
 
     // Treffer erkannt (Schild gesunken) -> Bildschirm wackeln lassen, wie
     // World::DamageShip es im Einzelspieler macht. Reparatur/Aufrüstung
@@ -1815,6 +1879,15 @@ void NetClient::Impl::UpdateOwnDisplay(float dt) {
     shown.bank = Lerp(prevBank, pred.bank, a);
     shown.hidden = false;
     shown.dead = false;
+    // Angekoppelter Container hängt hinter dem gezeigten Schiff (wie
+    // World::UpdateContainerMission beim Server)
+    for (CargoPod& pod : world.pods) {
+        if (!pod.towed) continue;
+        const Vector3 fwd = ForwardFromYaw(shown.yaw);
+        const Vector3 tow{shown.pos.x - fwd.x * cfg::CONTAINER_TOW_DIST, cfg::BATTLE_WRECK_Y, shown.pos.z - fwd.z * cfg::CONTAINER_TOW_DIST};
+        pod.pos = Vector3Lerp(pod.pos, tow, 1.0f - std::exp(-4.0f * dt));
+        pod.yaw = shown.yaw;
+    }
 }
 
 // Jedes Frame: die eigene Figur zu Fuß in world.troopers (nach den fremden,
@@ -1947,7 +2020,7 @@ void NetClient::Impl::UpdateRemoteShips() {
         }
         Ship s;
         s.id = static_cast<int>(b.id);
-        s.kind = b.kind <= static_cast<uint8_t>(ShipKind::Boss) ? static_cast<ShipKind>(b.kind) : ShipKind::Pirate;
+        s.kind = b.kind <= static_cast<uint8_t>(ShipKind::Freighter) ? static_cast<ShipKind>(b.kind) : ShipKind::Pirate;
         s.faction = FactionOf(s.kind);
         s.model = net::ShipModel(models, b.variant);
         s.playerId = b.playerId;
